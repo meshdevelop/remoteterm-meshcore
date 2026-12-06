@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from app.repository import AppSettingsRepository, MessageRepository, RawPacketRepository
+from app.repository.messages import normalize_replay_text
 
 CHANNEL_KEY = "ABC123DEF456ABC123DEF456ABC12345"
 OTHER_CHANNEL_KEY = "0123456789ABCDEF0123456789ABCDEF"
@@ -73,6 +74,47 @@ class TestReplayFilter:
         assert len(_new_message_broadcasts(broadcasts)) == 1
         packet = await RawPacketRepository.get_by_id(replay_packet)
         assert packet is not None and packet[3] == original_id
+
+    @pytest.mark.asyncio
+    async def test_padded_replay_of_6_dec_is_dropped(self, test_db, captured_broadcasts):
+        """'WKP A    : Kliko    ' an hour after 'WKP A: Kliko' (both decoded from RF)."""
+        _, mock_broadcast = captured_broadcasts
+        original_id, _ = await _ingest(
+            mock_broadcast, sender="WKP A", text="Kliko", timestamp=T0, received_at=T0
+        )
+        replay_id, replay_packet = await _ingest(
+            mock_broadcast,
+            sender="WKP A    ",
+            text="Kliko    ",
+            timestamp=T0 + HOUR,
+            received_at=T0 + HOUR,
+        )
+        assert replay_id is None
+        assert len(await _channel_rows()) == 1
+        packet = await RawPacketRepository.get_by_id(replay_packet)
+        assert packet is not None and packet[3] == original_id
+        counts = await MessageRepository.get_filtered_channel_counts(CHANNEL_KEY)
+        assert counts["replay"]["all_time"] == 1
+
+    @pytest.mark.asyncio
+    async def test_padded_copy_with_same_timestamp_is_a_replay(self, test_db, captured_broadcasts):
+        """Padding alone changes the packet, so it is no echo even with the same timestamp."""
+        _, mock_broadcast = captured_broadcasts
+        await _ingest(mock_broadcast, text="Kliko", timestamp=T0, received_at=T0)
+        msg_id, _ = await _ingest(
+            mock_broadcast, text="Kliko\u200b", timestamp=T0, received_at=T0 + 60
+        )
+        assert msg_id is None
+        assert len(await _channel_rows()) == 1
+
+    @pytest.mark.asyncio
+    async def test_different_case_is_not_a_replay(self, test_db, captured_broadcasts):
+        _, mock_broadcast = captured_broadcasts
+        await _ingest(mock_broadcast, text="Kliko", timestamp=T0, received_at=T0)
+        msg_id, _ = await _ingest(
+            mock_broadcast, text="kliko", timestamp=T0 + 60, received_at=T0 + 60
+        )
+        assert msg_id is not None
 
     @pytest.mark.asyncio
     async def test_replay_under_another_sender_name_is_stored(self, test_db, captured_broadcasts):
@@ -209,3 +251,30 @@ class TestReplayFilterSetting:
             AppSettingsUpdate(replay_filter_hours=169)
         with pytest.raises(ValidationError):
             AppSettingsUpdate(replay_filter_hours=-1)
+
+
+class TestNormalizeReplayText:
+    @pytest.mark.parametrize(
+        ("padded", "plain"),
+        [
+            ("WKP A    : Kliko    ", "WKP A: Kliko"),
+            ("  Bob:   hallo   daar ", "Bob: hallo daar"),
+            ("Bob: ha\u200bllo", "Bob: hallo"),
+            ("\ufeffBob\u2060: hallo", "Bob: hallo"),
+            ("Bob:\thallo\n", "Bob: hallo"),
+        ],
+    )
+    def test_padding_and_invisible_characters_are_ignored(self, padded, plain):
+        assert normalize_replay_text(padded) == normalize_replay_text(plain)
+
+    @pytest.mark.parametrize(
+        ("a", "b"),
+        [
+            ("Bob: hallo", "Bob: Hallo"),
+            ("Bob: hallo", "Bob: hallo!"),
+            ("Bob: hallo", "Bob: hal lo"),
+            ("Bob: hallo \U0001f600", "Bob: hallo \U0001f601"),
+        ],
+    )
+    def test_other_differences_still_count(self, a, b):
+        assert normalize_replay_text(a) != normalize_replay_text(b)

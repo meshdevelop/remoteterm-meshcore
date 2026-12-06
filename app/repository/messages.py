@@ -1,6 +1,7 @@
 import json
 import re
 import time
+import unicodedata
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -13,6 +14,23 @@ from app.models import (
     MessagePath,
 )
 from app.repository.raw_packets import adjust_undecrypted_count
+
+_WHITESPACE_RUN = re.compile(r"\s+")
+_SPACE_BEFORE_COLON = re.compile(r"\s+(?=:)")
+
+
+def normalize_replay_text(text: str) -> str:
+    """Channel text as the replay filter compares it.
+
+    Spammers pad replays so an exact comparison misses them (seen 6 Dec 2026:
+    "WKP A    : Kliko    " replaying "WKP A: Kliko"). Ignored: invisible format
+    characters (zero-width spaces and joiners, BOM, ...), runs of whitespace,
+    leading/trailing whitespace and whitespace before a colon (the sender
+    separator). Case, emoji and other characters still count.
+    """
+    visible = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    collapsed = _WHITESPACE_RUN.sub(" ", visible).strip()
+    return _SPACE_BEFORE_COLON.sub("", collapsed)
 
 
 class MessageRepository:
@@ -845,29 +863,54 @@ class MessageRepository:
         received_at: int,
         window_seconds: int,
     ) -> int | None:
-        """An earlier channel message with the same text but another sender timestamp.
+        """An earlier channel message this stored one would be a replay of.
 
-        For explaining a stored message: the copy it would be a replay of, received
-        up to ``window_seconds`` before it.
+        For explaining a stored message: same normalized text, received up to
+        ``window_seconds`` before it, differing in timestamp or exact text.
         """
+        return await MessageRepository._find_normalized_text_match(
+            conversation_key=conversation_key,
+            text=text,
+            sender_timestamp=sender_timestamp,
+            window_query="received_at <= ? AND received_at >= ?",
+            window_params=[received_at, received_at - window_seconds],
+            exclude_id=message_id,
+        )
+
+    @staticmethod
+    async def _find_normalized_text_match(
+        *,
+        conversation_key: str,
+        text: str,
+        sender_timestamp: int | None,
+        window_query: str,
+        window_params: list[Any],
+        exclude_id: int | None = None,
+    ) -> int | None:
+        """First channel message in a window whose normalized text matches ``text``.
+
+        A match counts only when it is not the very same message: either the
+        sender timestamp or the exact text differs. ``window_query`` is an SQL
+        condition on ``received_at`` with ``window_params``.
+        """
+        wanted = normalize_replay_text(text)
+        stamp = sender_timestamp or 0
+        query = (
+            "SELECT id, text, sender_timestamp FROM messages "
+            "WHERE type = 'CHAN' AND conversation_key = ? AND " + window_query + " "
+            "ORDER BY received_at ASC, id ASC"
+        )
         async with db.readonly() as conn:
-            async with conn.execute(
-                "SELECT id FROM messages WHERE type = 'CHAN' AND conversation_key = ? "
-                "AND text = ? AND id != ? "
-                "AND COALESCE(sender_timestamp, 0) != COALESCE(?, 0) "
-                "AND received_at <= ? AND received_at >= ? "
-                "ORDER BY received_at ASC, id ASC LIMIT 1",
-                (
-                    conversation_key,
-                    text,
-                    message_id,
-                    sender_timestamp,
-                    received_at,
-                    received_at - window_seconds,
-                ),
-            ) as cursor:
-                row = await cursor.fetchone()
-        return int(row["id"]) if row else None
+            async with conn.execute(query, [conversation_key, *window_params]) as cursor:
+                rows = await cursor.fetchall()
+        for row in rows:
+            if exclude_id is not None and row["id"] == exclude_id:
+                continue
+            if normalize_replay_text(row["text"]) != wanted:
+                continue
+            if (row["sender_timestamp"] or 0) != stamp or row["text"] != text:
+                return int(row["id"])
+        return None
 
     @staticmethod
     async def find_channel_replay_original(
@@ -879,39 +922,29 @@ class MessageRepository:
     ) -> int | None:
         """Find the earlier channel message that an incoming one replays.
 
-        A replay has the same channel and exact text as a message received within
-        ``window_seconds`` (either side of ``received_at``) but a different sender
-        timestamp. Returns that message's id, or None. When a row with the same
-        timestamp exists the incoming packet is an ordinary echo, not a replay,
-        so None is returned and the normal duplicate handling applies.
+        A replay has the same channel and text (compared with
+        ``normalize_replay_text``, so padding doesn't hide it) as a message
+        received within ``window_seconds`` (either side of ``received_at``), and
+        differs from it in sender timestamp or exact text. Returns that message's
+        id, or None. When a row with the exact same text and timestamp exists the
+        incoming packet is an ordinary echo, not a replay, so None is returned and
+        the normal duplicate handling applies.
         """
-        query = """
-            SELECT id FROM messages
-            WHERE type = 'CHAN' AND conversation_key = ? AND text = ?
-              AND COALESCE(sender_timestamp, 0) != COALESCE(?, 0)
-              AND ABS(received_at - ?) <= ?
-              AND NOT EXISTS (
-                  SELECT 1 FROM messages AS same
-                  WHERE same.type = 'CHAN' AND same.conversation_key = ? AND same.text = ?
-                    AND COALESCE(same.sender_timestamp, 0) = COALESCE(?, 0)
-              )
-            ORDER BY received_at ASC, id ASC
-            LIMIT 1
-        """
-        params: list[Any] = [
-            conversation_key,
-            text,
-            sender_timestamp,
-            received_at,
-            window_seconds,
-            conversation_key,
-            text,
-            sender_timestamp,
-        ]
         async with db.readonly() as conn:
-            async with conn.execute(query, params) as cursor:
-                row = await cursor.fetchone()
-        return int(row["id"]) if row else None
+            async with conn.execute(
+                "SELECT 1 FROM messages WHERE type = 'CHAN' AND conversation_key = ? "
+                "AND text = ? AND COALESCE(sender_timestamp, 0) = COALESCE(?, 0) LIMIT 1",
+                (conversation_key, text, sender_timestamp),
+            ) as cursor:
+                if await cursor.fetchone():
+                    return None
+        return await MessageRepository._find_normalized_text_match(
+            conversation_key=conversation_key,
+            text=text,
+            sender_timestamp=sender_timestamp,
+            window_query="ABS(received_at - ?) <= ?",
+            window_params=[received_at, window_seconds],
+        )
 
     @staticmethod
     async def get_unread_counts(

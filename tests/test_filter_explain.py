@@ -144,6 +144,19 @@ async def test_replay_of_earlier_message():
 
 
 @pytest.mark.asyncio
+async def test_padded_replay_points_to_original():
+    await ChannelRepository.update_filters(
+        CHANNEL_KEY, geofence=True, replay_hours=12, age_minutes=None, malformed=None
+    )
+    first = await _store("WKP A: Kliko", path="989a", path_len=1, received_at=T0 - 3600)
+    msg_id = await _store(
+        "WKP A    : Kliko    ", path="989a", path_len=1, sender_timestamp=T0 + 5, received_at=T0
+    )
+    e = await explain_channel_message(msg_id)
+    assert e is not None and e.replay.earlier_message_id == first
+
+
+@pytest.mark.asyncio
 async def test_queue_copy_without_route():
     msg_id = await _store("Bob: via queue", path=None, path_len=None)
     e = await explain_channel_message(msg_id)
