@@ -482,6 +482,11 @@ export interface RawPacket {
   region?: string | null;
 }
 
+export interface RawPacketHistoryPage {
+  packets: Pick<RawPacket, 'id' | 'timestamp' | 'data' | 'decrypted' | 'decrypted_info'>[];
+  has_more: boolean;
+}
+
 export interface AppSettings {
   max_radio_contacts: number;
   auto_decrypt_dm_on_advert: boolean;
@@ -502,6 +507,10 @@ export interface AppSettings {
   ollama_enabled: boolean;
   ollama_base_url: string;
   ollama_model: string;
+  llm_provider: 'ollama' | 'openai' | 'anthropic';
+  llm_api_key_set: boolean;
+  reach_analyzer: boolean;
+  reach_corescope_url: string;
   send_gap_seconds: number;
   replay_filter_hours: number;
   geofence_lat: number | null;
@@ -535,6 +544,10 @@ export interface AppSettingsUpdate {
   ollama_enabled?: boolean;
   ollama_base_url?: string;
   ollama_model?: string;
+  llm_provider?: 'ollama' | 'openai' | 'anthropic';
+  llm_api_key?: string;
+  reach_analyzer?: boolean;
+  reach_corescope_url?: string;
   send_gap_seconds?: number;
   replay_filter_hours?: number;
   geofence_lat?: number;
@@ -548,6 +561,16 @@ export interface AppSettingsUpdate {
   repeated_hop_filter?: boolean;
   map_import_enabled?: boolean;
   map_import_radius_km?: number;
+}
+
+export interface PacketReach {
+  packet_hash: string;
+  observer_count: number;
+  regions: string[];
+  max_hops: number;
+  sources: string[];
+  warnings: string[];
+  checked_at: number;
 }
 
 export interface ChannelUnreadSummary {

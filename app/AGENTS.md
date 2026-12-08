@@ -57,7 +57,7 @@ app/
 │   ├── vapid.py                 # VAPID key generation, storage, caching
 │   ├── send.py                  # pywebpush wrapper (async via thread executor)
 │   └── manager.py               # Push dispatch: filter, build payload, concurrent send
-├── fanout/              # Fanout bus: MQTT, bots, webhooks, Apprise, SQS (see fanout/AGENTS_fanout.md)
+├── fanout/              # Fanout bus: MQTT, bots, webhooks, Apprise, Pushbullet, Pushover, SQS (see fanout/AGENTS_fanout.md)
 ├── telemetry_interval.py # Shared telemetry interval math for tracked-repeater scheduler
 ├── path_utils.py        # Path hex rendering and hop-width helpers
 ├── region_scope.py      # Normalize/validate regional flood-scope values
@@ -208,7 +208,7 @@ Both traffic buckets come from one 24h raw-packet scan (`_packet_shape_24h`) sha
 
 ### Fanout bus
 
-- All external integrations (MQTT, bots, webhooks, Apprise, SQS) are managed through the fanout bus (`app/fanout/`).
+- All external integrations (MQTT, bots, webhooks, Apprise, Pushbullet, Pushover, SQS) are managed through the fanout bus (`app/fanout/`).
 - Configs stored in `fanout_configs` table, managed via `GET/POST/PATCH/DELETE /api/fanout`.
 - `broadcast_event()` in `websocket.py` dispatches to the fanout manager for `message`, `raw_packet`, and `contact` events.
 - `on_message` and `on_raw` are scope-gated. `on_contact`, `on_telemetry`, and `on_health` are dispatched to all modules unconditionally (modules filter internally).
@@ -307,6 +307,7 @@ Web Push is a standalone subsystem in `app/push/`, separate from the fanout modu
 ### Packets
 - `GET /packets/undecrypted/count`
 - `POST /packets/region-backfill` — re-resolve region scope for stored channel messages that still have a retained raw packet (region is otherwise only tagged at ingest); returns `{scanned, scoped, named}`
+- `GET /packets?since=&until=&limit=&before_timestamp=&before_id=` — stored packets in a time range, newest first; keyset-paginated, `limit` capped at 1000, no message text
 - `GET /packets/{packet_id}` — fetch one stored raw packet by row ID for on-demand inspection
 - `POST /packets/decrypt/historical`
 - `POST /packets/maintenance`
@@ -383,7 +384,7 @@ Main tables:
 - `contact_name_history` (tracks name changes over time)
 - `repeater_telemetry_history` (time-series telemetry snapshots for tracked repeaters)
 - `contact_telemetry_history` (time-series LPP telemetry snapshots for tracked contacts; same schema as repeater table)
-- `fanout_configs` (MQTT, bot, webhook, Apprise, SQS integration configs)
+- `fanout_configs` (MQTT, bot, webhook, Apprise, Pushbullet, Pushover, SQS integration configs)
 - `push_subscriptions` (Web Push browser subscriptions with delivery metadata; UNIQUE on endpoint)
 - `app_settings` (includes `vapid_private_key` and `vapid_public_key` for Web Push VAPID signing)
 
@@ -418,6 +419,7 @@ Repository writes should prefer typed models such as `ContactUpsert` over ad hoc
 - `repeated_hop_filter` (off): hide channel messages whose route (2+ byte hashes) contains the same hop hash twice (`repeated_hop_hashes` in `path_utils.py`; a repeater forwards a packet only once, so this marks a forged start or a replay that kept its original route); checked with the malformed filter, counted as `repeated_hop`, per-channel `channels.filter_repeated_hop` (migration 078)
 - `message_age_limit_minutes` (0 = off) and `malformed_filter` (see `drop_by_basic_filters` in `services/messages.py`: checked first, on both channel ingest paths; the sender timestamp is compared with `received_at`, so historical decryption judges by the original receive time; malformed = zero timestamp, more than a week off, or no text; invalid UTF-8 is already rejected by the decoder). Hidden messages are counted as `age` / `malformed` in `channel_filtered_messages`.
 - `map_import_enabled`, `map_import_radius_km`, `map_import_last_at`, `map_import_count` (see `services/map_import.py`: once a day, and on `POST /settings/map-import`, repeaters/room servers within the radius of the geofence centre and on our radio frequency are fetched from `map.meshcore.io/api/v1/nodes` into `map_repeater_locations`; that table only fills in hop locations for the geofence, never contacts, and heard-advert locations win)
+- `reach_analyzer`, `reach_corescope_url` (opt-in Check Reach: `GET /api/packets/{id}/reach` sends only the packet hash to MeshCore Analyzer and/or a CoreScope instance; `app/services/reach.py`)
 
 Note: MQTT, community MQTT, and bot configs were migrated to the `fanout_configs` table (migrations 36-38).
 
