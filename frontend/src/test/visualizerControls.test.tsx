@@ -2,7 +2,11 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { VisualizerControls } from '../components/visualizer/VisualizerControls';
 
-function renderControls(historical = false) {
+function renderControls(
+  historical = false,
+  showFilterShield = true,
+  setShowFilterShield = vi.fn()
+) {
   return render(
     <VisualizerControls
       showControls
@@ -23,6 +27,8 @@ function renderControls(historical = false) {
       setPruneStaleNodes={vi.fn()}
       pruneStaleMinutes={10}
       setPruneStaleMinutes={vi.fn()}
+      showFilterShield={showFilterShield}
+      setShowFilterShield={setShowFilterShield}
       letEmDrift={false}
       setLetEmDrift={vi.fn()}
       autoOrbit={false}
@@ -67,5 +73,27 @@ describe('VisualizerControls', () => {
     ]) {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
+  });
+
+  it('shows the shield legend and toggle for live traffic', () => {
+    const setShowFilterShield = vi.fn();
+    renderControls(false, true, setShowFilterShield);
+    expect(screen.getByText('Shield')).toBeInTheDocument();
+    expect(screen.getByText('Geofenced')).toBeInTheDocument();
+    expect(screen.getByText('Repeated hop')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show filter shield' }));
+    expect(setShowFilterShield).toHaveBeenCalledWith(false);
+  });
+
+  it('hides the shield for historical snapshots and when switched off', () => {
+    renderControls(true);
+    expect(screen.queryByText('Shield')).not.toBeInTheDocument();
+    expect(screen.queryByText('Show filter shield')).not.toBeInTheDocument();
+  });
+
+  it('hides the shield legend when the shield is off', () => {
+    renderControls(false, false);
+    expect(screen.queryByText('Shield')).not.toBeInTheDocument();
+    expect(screen.getByText('Show filter shield')).toBeInTheDocument();
   });
 });

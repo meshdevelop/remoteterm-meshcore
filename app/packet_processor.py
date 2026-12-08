@@ -51,6 +51,7 @@ from app.services.contact_reconciliation import (
     record_contact_name_and_reconcile,
 )
 from app.services.dm_ack_apply import apply_dm_ack_code
+from app.services.messages import channel_filter_reason
 from app.services.messages import (
     create_dm_message_from_decrypted as _create_dm_message_from_decrypted,
 )
@@ -451,6 +452,7 @@ async def process_raw_packet(
         else None,
         transport_code=transport_code,
         region=region,
+        filtered_reason=result.get("filtered_reason"),
     )
     broadcast_event("raw_packet", broadcast_payload.model_dump())
 
@@ -493,25 +495,32 @@ async def _process_group_text(
 
         # Create message (or add path to existing if duplicate)
         # This handles both new messages and echoes of our own outgoing messages
-        msg_id = await create_message_from_decrypted(
-            packet_id=packet_id,
-            channel_key=channel.key,
-            channel_name=channel.name,
-            sender=decrypted.sender,
-            message_text=decrypted.message,
-            timestamp=decrypted.timestamp,
-            received_at=timestamp,
-            path=packet_info.path.hex() if packet_info else None,
-            path_len=packet_info.path_length if packet_info else None,
-            rssi=rssi,
-            snr=snr,
-            packet_hash=packet_hash,
-            transport_code=transport_code,
-            region=region,
-        )
+        reason_token = channel_filter_reason.set(None)
+        try:
+            msg_id = await create_message_from_decrypted(
+                packet_id=packet_id,
+                channel_key=channel.key,
+                channel_name=channel.name,
+                sender=decrypted.sender,
+                message_text=decrypted.message,
+                timestamp=decrypted.timestamp,
+                received_at=timestamp,
+                path=packet_info.path.hex() if packet_info else None,
+                path_len=packet_info.path_length if packet_info else None,
+                rssi=rssi,
+                snr=snr,
+                packet_hash=packet_hash,
+                transport_code=transport_code,
+                region=region,
+            )
+            # Which filter hid it, if any (set by services/messages.py).
+            filtered_reason = channel_filter_reason.get()
+        finally:
+            channel_filter_reason.reset(reason_token)
 
         return {
             "decrypted": True,
+            "filtered_reason": filtered_reason,
             "channel_name": channel.name,
             "sender": decrypted.sender,
             "message_id": msg_id,  # None if duplicate, msg_id if new

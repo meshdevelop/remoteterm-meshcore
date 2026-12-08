@@ -83,6 +83,7 @@ frontend/src/
 │   ├── conversationState.ts    # State keys, in-memory + localStorage helpers
 │   ├── messageParser.ts        # Message text → rendered segments
 │   ├── pathUtils.ts            # Distance/validation helpers for paths + map
+│   ├── filterReasons.ts        # Channel-filter reasons (raw_packet filtered_reason): colour + label for the packet feed badge and the visualizer shield
 │   ├── pubkey.ts               # getContactDisplayName (12-char prefix fallback)
 │   ├── contactAvatar.ts        # Avatar color derivation from public key
 │   ├── rawPacketIdentity.ts    # observation_id vs id dedup helpers

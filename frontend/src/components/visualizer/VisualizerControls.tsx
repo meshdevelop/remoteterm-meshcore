@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Checkbox } from '../ui/checkbox';
-import { PACKET_LEGEND_ITEMS } from '../../utils/visualizerUtils';
+import { FILTER_REASONS, PACKET_LEGEND_ITEMS } from '../../utils/visualizerUtils';
 import { NODE_LEGEND_ITEMS, prefersReducedMotion } from './shared';
 
 interface VisualizerControlsProps {
@@ -24,6 +24,8 @@ interface VisualizerControlsProps {
   setPruneStaleNodes: (value: boolean) => void;
   pruneStaleMinutes: number;
   setPruneStaleMinutes: (value: number) => void;
+  showFilterShield: boolean;
+  setShowFilterShield: (value: boolean) => void;
   letEmDrift: boolean;
   setLetEmDrift: (value: boolean) => void;
   autoOrbit: boolean;
@@ -61,6 +63,8 @@ export function VisualizerControls({
   setPruneStaleNodes,
   pruneStaleMinutes,
   setPruneStaleMinutes,
+  showFilterShield,
+  setShowFilterShield,
   letEmDrift,
   setLetEmDrift,
   autoOrbit,
@@ -123,6 +127,20 @@ export function VisualizerControls({
                 </div>
               ))}
             </div>
+            {showFilterShield && !historical && (
+              <div className="flex flex-col gap-1.5">
+                <div className="text-muted-foreground font-medium mb-1">Shield</div>
+                {FILTER_REASONS.map((item) => (
+                  <div key={item.reason} className="flex items-center gap-2">
+                    <div
+                      className="w-3.5 h-3.5 rounded-full border-2"
+                      style={{ borderColor: item.color }}
+                    />
+                    <span>{item.label}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -259,6 +277,15 @@ export function VisualizerControls({
                 <div className="border-t border-border pt-2 mt-1 flex flex-col gap-2">
                   {!historical && (
                     <>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <Checkbox
+                          checked={showFilterShield}
+                          onCheckedChange={(c) => setShowFilterShield(c === true)}
+                        />
+                        <span title="Packets hidden by the channel spam filters bounce off a shield around your node, coloured by the filter that caught them">
+                          Show filter shield
+                        </span>
+                      </label>
                       <label className="flex items-center gap-2 cursor-pointer">
                         <Checkbox
                           checked={pruneStaleNodes}

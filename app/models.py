@@ -547,6 +547,13 @@ class RawPacketBroadcast(BaseModel):
         default=None,
         description="Resolved region name for the transport code, if it matched a known region",
     )
+    filtered_reason: str | None = Field(
+        default=None,
+        description=(
+            "Set when a channel filter hid the decrypted message: malformed, one_byte, "
+            "repeated_hop, age, replay or geofence. The message itself is not stored"
+        ),
+    )
 
 
 class PacketReach(BaseModel):

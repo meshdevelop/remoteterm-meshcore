@@ -1,6 +1,7 @@
 import logging
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from app.models import Message, MessagePath
@@ -15,6 +16,19 @@ if TYPE_CHECKING:
     from app.decoder import DecryptedDirectMessage
 
 logger = logging.getLogger(__name__)
+
+# Which channel filter dropped the message being ingested in this task, if any.
+# The packet processor resets it before storing a decrypted channel message and
+# reads it afterwards, so the raw_packet broadcast can say why the message was
+# hidden (packet feed label, visualizer shield).
+channel_filter_reason: ContextVar[str | None] = ContextVar("channel_filter_reason", default=None)
+
+
+async def _record_filtered(**kwargs: Any) -> None:
+    """Count a hidden channel message and note the reason for this ingest."""
+    channel_filter_reason.set(kwargs["reason"])
+    await MessageRepository.record_filtered_channel_message(**kwargs)
+
 
 BroadcastFn = Callable[..., Any]
 LOG_MESSAGE_PREVIEW_LEN = 32
@@ -296,7 +310,7 @@ async def find_channel_replay(
         window_seconds=hours * 3600,
     )
     if original_id is not None:
-        await MessageRepository.record_filtered_channel_message(
+        await _record_filtered(
             conversation_key=conversation_key,
             reason="replay",
             text=text,
@@ -346,7 +360,7 @@ async def drop_by_basic_filters(
     detail = hit.detail if hit else ""
     if reason is None:
         return False
-    await MessageRepository.record_filtered_channel_message(
+    await _record_filtered(
         conversation_key=conversation_key,
         reason=reason,
         text=text,
@@ -398,7 +412,7 @@ async def drop_by_geofence(
     )
     if existing is not None:
         return False
-    await MessageRepository.record_filtered_channel_message(
+    await _record_filtered(
         conversation_key=conversation_key,
         reason="geofence",
         text=text,

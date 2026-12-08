@@ -480,6 +480,11 @@ export interface RawPacket {
   transport_code?: number | null;
   /** Resolved region name for the transport code, if it matched a known region. */
   region?: string | null;
+  /**
+   * Set when RemoteTerm's channel filters hid the decrypted message (malformed,
+   * one_byte, repeated_hop, age, replay, geofence). Live broadcasts only.
+   */
+  filtered_reason?: string | null;
 }
 
 export interface RawPacketHistoryPage {

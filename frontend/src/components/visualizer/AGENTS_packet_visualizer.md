@@ -164,6 +164,12 @@ function publishPacket(pending: PendingPacket) {
 
 **Key insight:** Particles start with negative progress. This creates smooth flow through multi-hop paths without pausing at intermediate nodes.
 
+### 5. Filter Shield (fork)
+
+Live `raw_packet` events carry `filtered_reason` when RemoteTerm's channel spam filters hid the message. The pending packet keeps the reason, and `publishPacket` marks only the particle on the final link into `self` (`Particle.filteredReason`), when "Show filter shield" is on (`showFilterShield`, saved with the other visualizer settings, default on).
+
+In the scene loop, a marked particle that reaches the self node is not simply removed: the shield mesh (one translucent, additive sphere around `self`, reused) restarts its flash in the reason's colour (`filterReasonColor`, `utils/filterReasons.ts`) for `SHIELD_DURATION_MS`, and a bounce particle (`bounce: true`) travels back along the same link for `BOUNCE_DISTANCE` of its length. Under `prefers-reduced-motion` the shield fades without growing. Historical snapshots never animate, so they show no shield; the controls hide the toggle and legend there.
+
 ## D3 Force Simulation (3D)
 
 The layout uses `d3-force-3d` with `.numDimensions(3)`:

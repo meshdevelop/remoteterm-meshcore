@@ -51,6 +51,7 @@ export function PacketVisualizer3D({
   const [autoOrbit, setAutoOrbit] = useState(savedSettings.autoOrbit);
   const [pruneStaleNodes, setPruneStaleNodes] = useState(savedSettings.pruneStaleNodes);
   const [pruneStaleMinutes, setPruneStaleMinutes] = useState(savedSettings.pruneStaleMinutes);
+  const [showFilterShield, setShowFilterShield] = useState(savedSettings.showFilterShield);
   const [repeaterAdvertPaths, setRepeaterAdvertPaths] = useState<ContactAdvertPathSummary[]>([]);
 
   useEffect(() => {
@@ -67,6 +68,7 @@ export function PacketVisualizer3D({
       particleSpeedMultiplier,
       pruneStaleNodes,
       pruneStaleMinutes,
+      showFilterShield,
       autoOrbit,
       showControls,
     });
@@ -82,6 +84,7 @@ export function PacketVisualizer3D({
     particleSpeedMultiplier,
     pruneStaleNodes,
     pruneStaleMinutes,
+    showFilterShield,
     autoOrbit,
     showControls,
   ]);
@@ -126,6 +129,7 @@ export function PacketVisualizer3D({
     observationWindowSec,
     pruneStaleNodes,
     pruneStaleMinutes,
+    showFilterShield,
   });
 
   const { hoveredNodeId, pinnedNodeId } = useVisualizer3DScene({
@@ -168,6 +172,8 @@ export function PacketVisualizer3D({
         setPruneStaleNodes={setPruneStaleNodes}
         pruneStaleMinutes={pruneStaleMinutes}
         setPruneStaleMinutes={setPruneStaleMinutes}
+        showFilterShield={showFilterShield}
+        setShowFilterShield={setShowFilterShield}
         letEmDrift={letEmDrift}
         setLetEmDrift={setLetEmDrift}
         autoOrbit={autoOrbit}
