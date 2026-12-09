@@ -28,6 +28,8 @@ _JSON_COLUMNS = frozenset(
         "discovery_blocked_types",
         "tracked_telemetry_repeaters",
         "tracked_telemetry_contacts",
+        "auto_resend_ignore_repeaters",
+        "geofence_channels",
     }
 )
 _DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
@@ -47,12 +49,27 @@ class SettingsUpdate(TypedDict, total=False):
     tracked_telemetry_repeaters: list[str] | None
     tracked_telemetry_contacts: list[str] | None
     auto_resend_channel: bool | None
+    auto_resend_ignore_repeaters: list[str] | None
     telemetry_interval_hours: int | None
     telemetry_routed_hourly: bool | None
     ollama_enabled: bool | None
     ollama_base_url: str | None
     ollama_model: str | None
     send_gap_seconds: float | None
+    replay_filter_hours: int | None
+    geofence_lat: float | None
+    geofence_lon: float | None
+    geofence_radius_km: float | None
+    geofence_channels: list[str] | None
+    geofence_reply_window_minutes: int | None
+    message_age_limit_minutes: int | None
+    malformed_filter: bool | None
+    one_byte_filter: bool | None
+    repeated_hop_filter: bool | None
+    map_import_enabled: bool | None
+    map_import_radius_km: float | None
+    map_import_last_at: int | None
+    map_import_count: int | None
     reach_analyzer: bool | None
     reach_corescope_url: str | None
     llm_provider: str | None
@@ -128,6 +145,7 @@ class AppSettingsRepository:
             tracked_telemetry_repeaters=_json_column(row, "tracked_telemetry_repeaters", []),
             tracked_telemetry_contacts=_json_column(row, "tracked_telemetry_contacts", []),
             auto_resend_channel=bool(_column(row, "auto_resend_channel")),
+            auto_resend_ignore_repeaters=_json_column(row, "auto_resend_ignore_repeaters", []),
             telemetry_interval_hours=_number_column(
                 row, "telemetry_interval_hours", int, DEFAULT_TELEMETRY_INTERVAL_HOURS
             ),
@@ -142,6 +160,22 @@ class AppSettingsRepository:
             send_gap_seconds=_number_column(
                 row, "send_gap_seconds", float, DEFAULT_SEND_GAP_SECONDS
             ),
+            replay_filter_hours=_number_column(row, "replay_filter_hours", int, 0),
+            geofence_lat=_number_column(row, "geofence_lat", float, None),
+            geofence_lon=_number_column(row, "geofence_lon", float, None),
+            geofence_radius_km=_number_column(row, "geofence_radius_km", float, 0.0),
+            geofence_channels=_json_column(row, "geofence_channels", []),
+            geofence_reply_window_minutes=_number_column(
+                row, "geofence_reply_window_minutes", int, 10
+            ),
+            message_age_limit_minutes=_number_column(row, "message_age_limit_minutes", int, 0),
+            malformed_filter=bool(_number_column(row, "malformed_filter", int, 0)),
+            one_byte_filter=bool(_number_column(row, "one_byte_filter", int, 0)),
+            repeated_hop_filter=bool(_number_column(row, "repeated_hop_filter", int, 0)),
+            map_import_enabled=bool(_number_column(row, "map_import_enabled", int, 0)),
+            map_import_radius_km=_number_column(row, "map_import_radius_km", float, 300.0),
+            map_import_last_at=_number_column(row, "map_import_last_at", int, None),
+            map_import_count=_number_column(row, "map_import_count", int, 0),
         )
 
     @staticmethod

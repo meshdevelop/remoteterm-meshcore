@@ -371,6 +371,29 @@ class Channel(BaseModel):
     last_read_at: int | None = None  # Server-side read state tracking
     favorite: bool = False
     muted: bool = False
+    filter_geofence: bool = Field(
+        default=False, description="Apply the geofence filter to this channel"
+    )
+    filter_replay_hours: int | None = Field(
+        default=None,
+        description="Replay filter window for this channel: null = global, 0 = off, N = hours",
+    )
+    filter_age_minutes: int | None = Field(
+        default=None,
+        description="Message age limit for this channel: null = global, 0 = off, N = minutes",
+    )
+    filter_malformed: bool | None = Field(
+        default=None,
+        description="Malformed filter for this channel: null = global, false = off, true = on",
+    )
+    filter_one_byte: bool | None = Field(
+        default=None,
+        description="1-byte path filter for this channel: null = global, false = off, true = on",
+    )
+    filter_repeated_hop: bool | None = Field(
+        default=None,
+        description="Repeated-hop filter for this channel: null = global, false = off, true = on",
+    )
 
 
 class ChannelMessageCounts(BaseModel):
@@ -403,6 +426,17 @@ class PathHashWidthStats(BaseModel):
     triple_byte_pct: float = 0.0
 
 
+class ChannelFilteredCounts(BaseModel):
+    """Channel messages hidden by RemoteTerm filters, counted once per message."""
+
+    replay: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
+    geofence: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
+    age: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
+    malformed: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
+    one_byte: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
+    repeated_hop: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
+
+
 class ChannelDetail(BaseModel):
     """Comprehensive channel profile data."""
 
@@ -412,6 +446,7 @@ class ChannelDetail(BaseModel):
     unique_sender_count: int = 0
     top_senders_24h: list[ChannelTopSender] = Field(default_factory=list)
     path_hash_width_24h: PathHashWidthStats = Field(default_factory=PathHashWidthStats)
+    filtered_counts: ChannelFilteredCounts = Field(default_factory=ChannelFilteredCounts)
 
 
 class MessagePath(BaseModel):
@@ -511,6 +546,13 @@ class RawPacketBroadcast(BaseModel):
     region: str | None = Field(
         default=None,
         description="Resolved region name for the transport code, if it matched a known region",
+    )
+    filtered_reason: str | None = Field(
+        default=None,
+        description=(
+            "Set when a channel filter hid the decrypted message: malformed, one_byte, "
+            "repeated_hop, age, replay or geofence. The message itself is not stored"
+        ),
     )
 
 
@@ -1020,6 +1062,22 @@ class UnreadCounts(BaseModel):
 # Default gap between outgoing sends; MAX bounds how long a queued send can wait.
 DEFAULT_SEND_GAP_SECONDS = 10.0
 MAX_SEND_GAP_SECONDS = 30.0
+MAX_REPLAY_FILTER_HOURS = 168
+MAX_GEOFENCE_RADIUS_KM = 1000
+MAX_GEOFENCE_REPLY_WINDOW_MINUTES = 1440
+MAX_MAP_IMPORT_RADIUS_KM = 2000
+MAX_MESSAGE_AGE_LIMIT_MINUTES = 10080
+
+
+class MapRepeaterLocation(BaseModel):
+    """A repeater location imported from the MeshCore map (not a contact)."""
+
+    public_key: str
+    name: str | None = None
+    type: int = 2
+    lat: float
+    lon: float
+    updated_at: int | None = None
 
 
 class AppSettings(BaseModel):
@@ -1104,6 +1162,13 @@ class AppSettings(BaseModel):
             "are automatically byte-perfect resent once (within the 30-second dedup window)"
         ),
     )
+    auto_resend_ignore_repeaters: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Repeater public-key prefixes (hex, lowercase) whose echoes don't count as heard "
+            "for auto-resend. A message echoed only by these repeaters is still resent once."
+        ),
+    )
 
     ollama_enabled: bool = Field(
         default=False,
@@ -1116,6 +1181,90 @@ class AppSettings(BaseModel):
     ollama_model: str = Field(
         default="",
         description="Ollama model used for unread channel summaries (e.g. phi3:mini)",
+    )
+    replay_filter_hours: int = Field(
+        default=0,
+        description=(
+            "Hide an incoming channel message whose text exactly matches one already "
+            "on that channel within this many hours but carries a different sender "
+            "timestamp (a replay). 0 = off"
+        ),
+    )
+    geofence_lat: float | None = Field(
+        default=None,
+        description="Latitude of the geofence centre for channel messages",
+    )
+    geofence_lon: float | None = Field(
+        default=None,
+        description="Longitude of the geofence centre for channel messages",
+    )
+    geofence_radius_km: float = Field(
+        default=0,
+        description=(
+            "Drop incoming channel messages (on geofence_channels) whose first "
+            "located repeater in the path lies within this many km of the "
+            "geofence centre. 0 = off"
+        ),
+    )
+    geofence_channels: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Channels the geofence applies to, by name (e.g. Public, #amsterdam) "
+            "or 32-hex channel key. Empty = no channels"
+        ),
+    )
+    geofence_reply_window_minutes: int = Field(
+        default=10,
+        description=(
+            "A geofenced message still comes through if it arrives within this many "
+            "minutes after one of our own messages on that channel. Messages that "
+            "@[mention] this radio always come through. 0 = no reply window"
+        ),
+    )
+    message_age_limit_minutes: int = Field(
+        default=0,
+        description=(
+            "Hide incoming channel messages whose sender timestamp is more than this many "
+            "minutes before or after the time they were received. 0 = off"
+        ),
+    )
+    malformed_filter: bool = Field(
+        default=False,
+        description=(
+            "Hide incoming channel messages with a zero sender timestamp, a timestamp "
+            "more than a week off, or no text"
+        ),
+    )
+    one_byte_filter: bool = Field(
+        default=False,
+        description=(
+            "Hide incoming channel messages whose path uses 1-byte hop hashes "
+            "(old firmware or default settings; too short to tell repeaters apart)"
+        ),
+    )
+    repeated_hop_filter: bool = Field(
+        default=False,
+        description=(
+            "Hide incoming channel messages whose route (2+ byte hashes) contains the "
+            "same hop twice: a repeater forwards a packet only once, so this is a forged path"
+        ),
+    )
+    map_import_enabled: bool = Field(
+        default=False,
+        description=(
+            "Import repeater locations from the MeshCore map (map.meshcore.io) once a day, "
+            "to place path hops our radio never heard an advert for"
+        ),
+    )
+    map_import_radius_km: float = Field(
+        default=300,
+        description="Only import map repeaters within this many km of the geofence centre",
+    )
+    map_import_last_at: int | None = Field(
+        default=None, description="Unix time of the last successful map import"
+    )
+    map_import_count: int = Field(
+        default=0, description="Number of repeater locations stored by the last map import"
     )
     llm_provider: str = Field(
         default="ollama",

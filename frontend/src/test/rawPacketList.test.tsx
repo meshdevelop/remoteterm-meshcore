@@ -19,6 +19,19 @@ function createPacket(overrides: Partial<RawPacket> = {}): RawPacket {
 }
 
 describe('RawPacketList', () => {
+  it('labels a packet hidden by the channel filters', () => {
+    render(
+      <RawPacketList
+        packets={[
+          createPacket({ id: 1, payload_type: 'GROUP_TEXT', filtered_reason: 'repeated_hop' }),
+          createPacket({ id: 2, observation_id: 2 }),
+        ]}
+      />
+    );
+    expect(screen.getByText('Hidden: Repeated hop')).toBeInTheDocument();
+    expect(screen.getAllByText(/^Hidden:/)).toHaveLength(1);
+  });
+
   it('renders TF badge for transport-flood packets', () => {
     render(<RawPacketList packets={[createPacket()]} />);
 

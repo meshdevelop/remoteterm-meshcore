@@ -14,6 +14,7 @@ from app.decoder import parse_packet, try_decrypt_packet_with_channel_key
 from app.models import (
     Channel,
     ChannelDetail,
+    ChannelFilteredCounts,
     ChannelMessageCounts,
     ChannelTopSender,
     ChannelUnreadSummaryResponse,
@@ -83,6 +84,25 @@ class ChannelPathHashModeOverrideRequest(BaseModel):
         ge=0,
         le=2,
         description="Path hash mode override (0=1-byte, 1=2-byte, 2=3-byte, null = use radio default)",
+    )
+
+
+class ChannelFiltersRequest(BaseModel):
+    geofence: bool = Field(default=False, description="Apply the geofence filter to this channel")
+    replay_hours: int | None = Field(
+        default=None, ge=0, le=168, description="null = global default, 0 = off, N = hours"
+    )
+    age_minutes: int | None = Field(
+        default=None, ge=0, le=10080, description="null = global default, 0 = off, N = minutes"
+    )
+    malformed: bool | None = Field(
+        default=None, description="null = global default, false = off, true = on"
+    )
+    one_byte: bool | None = Field(
+        default=None, description="1-byte path filter: null = global, false = off, true = on"
+    )
+    repeated_hop: bool | None = Field(
+        default=None, description="Repeated-hop filter: null = global, false = off, true = on"
     )
 
 
@@ -237,6 +257,15 @@ async def get_channel_detail(key: str) -> ChannelDetail:
         unique_sender_count=stats["unique_sender_count"],
         top_senders_24h=[ChannelTopSender(**s) for s in stats["top_senders_24h"]],
         path_hash_width_24h=stats["path_hash_width_24h"],
+        filtered_counts=ChannelFilteredCounts(
+            **{
+                reason: ChannelMessageCounts(**counts)
+                for reason, counts in (
+                    await MessageRepository.get_filtered_channel_counts(channel.key)
+                ).items()
+                if reason in ("replay", "geofence", "age", "malformed", "one_byte", "repeated_hop")
+            }
+        ),
     )
 
 
@@ -450,6 +479,37 @@ async def set_channel_path_hash_mode_override(
     if refreshed is None:
         raise HTTPException(status_code=500, detail="Channel disappeared after update")
 
+    broadcast_event("channel", refreshed.model_dump())
+    return refreshed
+
+
+@router.post("/{key}/filters", response_model=Channel)
+async def set_channel_filters(key: str, request: ChannelFiltersRequest) -> Channel:
+    """Set the per-channel spam filter overrides (geofence, replay, age, malformed)."""
+    channel = await ChannelRepository.get_by_key(key)
+    if not channel:
+        raise HTTPException(status_code=404, detail="Channel not found")
+
+    await ChannelRepository.update_filters(
+        channel.key,
+        geofence=request.geofence,
+        replay_hours=request.replay_hours,
+        age_minutes=request.age_minutes,
+        malformed=request.malformed,
+        one_byte=request.one_byte,
+        repeated_hop=request.repeated_hop,
+    )
+    refreshed = await ChannelRepository.get_by_key(channel.key)
+    if refreshed is None:
+        raise HTTPException(status_code=500, detail="Channel disappeared after update")
+    logger.info(
+        "Channel filters for %s: geofence=%s replay=%s age=%s malformed=%s",
+        refreshed.name,
+        refreshed.filter_geofence,
+        refreshed.filter_replay_hours,
+        refreshed.filter_age_minutes,
+        refreshed.filter_malformed,
+    )
     broadcast_event("channel", refreshed.model_dump())
     return refreshed
 

@@ -9,14 +9,21 @@ Entity types created:
   uptime, RSSI, SNR, airtime, packet counts)
 - Per tracked repeater: sensor entities for telemetry fields
 - Per tracked contact: device_tracker for GPS position
+- Per tracked channel: sensors for message counts and messages hidden by the
+  replay filter / geofence, and both together (totals for HA statistics, plus
+  last-hour values)
 - Messages: event entity for scope-matched messages
 """
 
 from __future__ import annotations
 
 import logging
+import re
+import time
 from types import SimpleNamespace
 from typing import Any
+
+import aiomqtt
 
 from app.fanout.base import FanoutModule, get_fanout_message_text
 from app.fanout.mqtt_base import BaseMqttPublisher, build_tls_context
@@ -399,6 +406,7 @@ class _HaMqttPublisher(BaseMqttPublisher):
     def __init__(self) -> None:
         super().__init__()
         self._on_connected_callback: Any = None
+        self._will_topic: str | None = None
 
     def _is_configured(self) -> bool:
         s = self._settings
@@ -414,6 +422,10 @@ class _HaMqttPublisher(BaseMqttPublisher):
         }
         if s.use_tls:
             kw["tls_context"] = build_tls_context(True, not s.tls_insecure)
+        if self._will_topic:
+            # If RemoteTerm disappears without a clean stop, the broker marks
+            # every entity of this integration unavailable.
+            kw["will"] = aiomqtt.Will(self._will_topic, payload=AVAILABILITY_OFFLINE, retain=True)
         return kw
 
     def _on_connected(self, settings: object) -> tuple[str, str]:
@@ -559,6 +571,99 @@ def _message_event_discovery_config(
     return topic, cfg
 
 
+# ── Channel statistics ───────────────────────────────────────────────────
+
+_CHANNEL_SENSORS: list[dict[str, Any]] = [
+    {"field": "messages_total", "name": "Messages", "state_class": "total_increasing"},
+    {"field": "replay_hidden_total", "name": "Replays Hidden", "state_class": "total_increasing"},
+    {"field": "geofence_hidden_total", "name": "Geofenced", "state_class": "total_increasing"},
+    {"field": "age_hidden_total", "name": "Age Hidden", "state_class": "total_increasing"},
+    {"field": "malformed_hidden_total", "name": "Malformed", "state_class": "total_increasing"},
+    {"field": "one_byte_hidden_total", "name": "1-Byte Hidden", "state_class": "total_increasing"},
+    {
+        "field": "repeated_hop_hidden_total",
+        "name": "Repeated Hop Hidden",
+        "state_class": "total_increasing",
+    },
+    {"field": "hidden_total", "name": "Hidden", "state_class": "total_increasing"},
+    {"field": "messages_1h", "name": "Messages Last Hour", "state_class": "measurement"},
+    {"field": "replay_hidden_1h", "name": "Replays Hidden Last Hour", "state_class": "measurement"},
+    {"field": "geofence_hidden_1h", "name": "Geofenced Last Hour", "state_class": "measurement"},
+    {"field": "hidden_1h", "name": "Hidden Last Hour", "state_class": "measurement"},
+]
+
+CHANNEL_STATS_INTERVAL_SECONDS = 60
+
+
+def _channel_node_id(channel_key: str) -> str:
+    return f"ch_{channel_key[:12].lower()}"
+
+
+def _channel_stats_topic(prefix: str, channel_key: str) -> str:
+    return f"{prefix}/{_channel_node_id(channel_key)}/stats"
+
+
+def _channel_discovery_configs(
+    prefix: str, channel_key: str, channel_name: str, radio_key: str
+) -> list[tuple[str, dict]]:
+    """Build HA discovery configs for one tracked channel."""
+    nid = _channel_node_id(channel_key)
+    device: dict[str, Any] = {
+        "identifiers": [f"meshcore_{nid}"],
+        "name": f"MeshCore {channel_name}" if channel_name else f"MeshCore channel {nid}",
+        "manufacturer": "MeshCore",
+        "model": "Channel",
+        "via_device": f"meshcore_{_node_id(radio_key)}",
+    }
+    configs: list[tuple[str, dict]] = []
+    for sensor in _CHANNEL_SENSORS:
+        configs.append(
+            (
+                f"homeassistant/sensor/meshcore_{nid}/{sensor['field']}/config",
+                {
+                    "name": sensor["name"],
+                    "unique_id": f"meshcore_{nid}_{sensor['field']}",
+                    "device": device,
+                    "state_topic": _channel_stats_topic(prefix, channel_key),
+                    "value_template": "{{ value_json." + sensor["field"] + " }}",
+                    "state_class": sensor["state_class"],
+                    "unit_of_measurement": "messages",
+                    "icon": "mdi:message-text"
+                    if sensor["field"].startswith("messages")
+                    else "mdi:message-off",
+                    "expire_after": 300,
+                },
+            )
+        )
+    return configs
+
+
+async def _channel_stats_payload(channel_key: str) -> dict[str, int]:
+    from app.repository.messages import MessageRepository
+
+    counts = await MessageRepository.get_channel_message_counts(channel_key)
+    filtered = await MessageRepository.get_filtered_channel_counts(channel_key)
+    replay = filtered.get("replay", {})
+    geofence = filtered.get("geofence", {})
+    payload = {
+        "messages_total": counts["all_time"],
+        "messages_1h": counts["last_1h"],
+        "replay_hidden_total": replay.get("all_time", 0),
+        "replay_hidden_1h": replay.get("last_1h", 0),
+        "geofence_hidden_total": geofence.get("all_time", 0),
+        "geofence_hidden_1h": geofence.get("last_1h", 0),
+    }
+    age = filtered.get("age", {})
+    malformed = filtered.get("malformed", {})
+    payload["age_hidden_total"] = age.get("all_time", 0)
+    payload["malformed_hidden_total"] = malformed.get("all_time", 0)
+    payload["one_byte_hidden_total"] = filtered.get("one_byte", {}).get("all_time", 0)
+    payload["repeated_hop_hidden_total"] = filtered.get("repeated_hop", {}).get("all_time", 0)
+    payload["hidden_total"] = sum(c.get("all_time", 0) for c in filtered.values())
+    payload["hidden_1h"] = sum(c.get("last_1h", 0) for c in filtered.values())
+    return payload
+
+
 # ── Module class ──────────────────────────────────────────────────────────
 
 
@@ -573,21 +678,43 @@ def _config_to_settings(config: dict) -> SimpleNamespace:
     )
 
 
+AVAILABILITY_ONLINE = "online"
+AVAILABILITY_OFFLINE = "offline"
+
+# Discovery topics published per integration, kept across module instances so
+# a settings reload (new instance) can still clear configs it no longer makes,
+# e.g. a channel that was unticked.
+_PUBLISHED_DISCOVERY_TOPICS: dict[str, list[str]] = {}
+
+
 class MqttHaModule(FanoutModule):
-    """Home Assistant MQTT Discovery fanout module."""
+    """Home Assistant MQTT Discovery fanout module.
+
+    Entities survive restarts: discovery configs are retained and only removed
+    when the integration is deleted or disabled (``retire``). While RemoteTerm
+    is down they show as unavailable through the availability topic, which is
+    set "offline" by a clean stop or by the broker's last will.
+    """
 
     def __init__(self, config_id: str, config: dict, *, name: str = "") -> None:
         super().__init__(config_id, config, name=name)
         self._publisher = _HaMqttPublisher()
         self._publisher.set_integration_name(name or config_id)
-        self._publisher._on_connected_callback = self._publish_discovery
-        self._discovery_topics: list[str] = []
+        self._publisher._on_connected_callback = self._on_broker_connected
+        self._publisher._will_topic = self._availability_topic
+        self._discovery_topics: list[str] = list(_PUBLISHED_DISCOVERY_TOPICS.get(config_id, []))
         self._radio_key: str | None = None
         self._radio_name: str | None = None
+        self._channel_stats_at = 0.0
 
     @property
     def _prefix(self) -> str:
         return self.config.get("topic_prefix", "meshcore")
+
+    @property
+    def _availability_topic(self) -> str:
+        safe_id = re.sub(r"[^A-Za-z0-9_-]", "", self.config_id)[:16] or "default"
+        return f"{self._prefix}/remoteterm_{safe_id}/availability"
 
     @property
     def _tracked_contacts(self) -> list[str]:
@@ -597,6 +724,10 @@ class MqttHaModule(FanoutModule):
     def _tracked_repeaters(self) -> list[str]:
         return self.config.get("tracked_repeaters") or []
 
+    @property
+    def _tracked_channels(self) -> list[str]:
+        return [k.upper() for k in (self.config.get("tracked_channels") or []) if k]
+
     # ── Lifecycle ──────────────────────────────────────────────────────
 
     async def start(self) -> None:
@@ -605,9 +736,32 @@ class MqttHaModule(FanoutModule):
         await self._publisher.start(settings)
 
     async def stop(self) -> None:
-        await self._remove_discovery()
+        """Disconnect, keeping the entities; mark them unavailable meanwhile."""
+        if self._publisher.connected and self._publisher._client:
+            try:
+                await self._publisher._client.publish(
+                    self._availability_topic, AVAILABILITY_OFFLINE, retain=True
+                )
+            except Exception:
+                pass  # best effort; the last will covers an unclean stop
         await self._publisher.stop()
+
+    async def retire(self) -> None:
+        """Integration deleted or disabled: remove its entities from HA."""
+        await self._remove_discovery()
+        await self._clear_retained_topics([self._availability_topic])
         self._discovery_topics.clear()
+        _PUBLISHED_DISCOVERY_TOPICS.pop(self.config_id, None)
+
+    async def _on_broker_connected(self) -> None:
+        if self._publisher._client:
+            try:
+                await self._publisher._client.publish(
+                    self._availability_topic, AVAILABILITY_ONLINE, retain=True
+                )
+            except Exception:
+                logger.debug("HA MQTT: availability publish failed", exc_info=True)
+        await self._publish_discovery()
 
     # ── Discovery publishing ──────────────────────────────────────────
 
@@ -678,6 +832,13 @@ class MqttHaModule(FanoutModule):
                     (f"{self._prefix}/{_node_id(pub_key)}/telemetry", ct_payload)
                 )
 
+        # Tracked channels — message and filter counters
+        for channel_key in self._tracked_channels:
+            channel_name = await self._resolve_channel_name(channel_key)
+            configs.extend(
+                _channel_discovery_configs(self._prefix, channel_key, channel_name, self._radio_key)
+            )
+
         # Message event entity (namespaced to this radio)
         configs.append(_message_event_discovery_config(self._prefix, self._radio_key, radio_name))
 
@@ -698,8 +859,10 @@ class MqttHaModule(FanoutModule):
         if stale:
             await self._clear_retained_topics(stale)
         self._discovery_topics = new_topics
+        _PUBLISHED_DISCOVERY_TOPICS[self.config_id] = list(new_topics)
 
         for topic, payload in configs:
+            payload.setdefault("availability_topic", self._availability_topic)
             await self._publisher.publish(topic, payload, retain=True)
 
         for topic, payload in cached_repeater_states:
@@ -709,12 +872,17 @@ class MqttHaModule(FanoutModule):
             await self._publisher.publish(topic, payload)
 
         logger.info(
-            "HA MQTT: published %d discovery configs (%d repeaters, %d contacts, %d cached telemetry states)",
+            "HA MQTT: published %d discovery configs (%d repeaters, %d contacts, %d channels, "
+            "%d cached telemetry states)",
             len(configs),
             len(self._tracked_repeaters),
             len(self._tracked_contacts),
+            len(self._tracked_channels),
             len(cached_repeater_states),
         )
+        # New channel entities: give them a value right away.
+        self._channel_stats_at = 0.0
+        await self._publish_channel_stats()
 
     async def _clear_retained_topics(self, topics: list[str]) -> None:
         """Publish empty retained payloads to remove entries from broker."""
@@ -743,6 +911,37 @@ class MqttHaModule(FanoutModule):
         except Exception:
             pass
         return pub_key[:12]
+
+    @staticmethod
+    async def _resolve_channel_name(channel_key: str) -> str:
+        try:
+            from app.repository.channels import ChannelRepository
+
+            channel = await ChannelRepository.get_by_key(channel_key)
+            if channel and channel.name:
+                return channel.name
+        except Exception:
+            pass
+        return ""
+
+    async def _publish_channel_stats(self) -> None:
+        """Publish counters for tracked channels, at most once a minute."""
+        if not self._tracked_channels or not self._radio_key or not self._publisher.connected:
+            return
+        now = time.monotonic()
+        if (
+            self._channel_stats_at
+            and now - self._channel_stats_at < CHANNEL_STATS_INTERVAL_SECONDS - 5
+        ):
+            return
+        self._channel_stats_at = now
+        for channel_key in self._tracked_channels:
+            try:
+                payload = await _channel_stats_payload(channel_key)
+            except Exception:
+                logger.warning("HA MQTT: channel stats for %s failed", channel_key, exc_info=True)
+                continue
+            await self._publisher.publish(_channel_stats_topic(self._prefix, channel_key), payload)
 
     @staticmethod
     async def _resolve_latest_telemetry(pub_key: str) -> dict | None:
@@ -804,7 +1003,11 @@ class MqttHaModule(FanoutModule):
 
             if key_changed:
                 old_key = self._radio_key
-                old_topics = list(self._discovery_topics)
+                # Only a real identity change removes the old radio's entities.
+                # Topics inherited from a previous instance of this integration
+                # (settings reload) with no identity yet are kept: the coming
+                # discovery publish clears whatever it no longer generates.
+                old_topics = list(self._discovery_topics) if old_key is not None else []
                 if old_topics:
                     await self._clear_retained_topics(old_topics)
                     self._discovery_topics.clear()
@@ -838,6 +1041,7 @@ class MqttHaModule(FanoutModule):
             payload["battery_volts"] = battery_mv / 1000.0
 
         await self._publisher.publish(f"{self._prefix}/{nid}/health", payload)
+        await self._publish_channel_stats()
 
     async def on_contact(self, data: dict) -> None:
         if not self._publisher.connected:

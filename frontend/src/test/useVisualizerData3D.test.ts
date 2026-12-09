@@ -505,4 +505,76 @@ describe('useVisualizerData3D historical snapshots', () => {
       vi.useRealTimers();
     }
   });
+
+  describe('filter shield', () => {
+    const selfKey = 'ffffffffffff0000000000000000000000000000000000000000000000000000';
+    const aliceKey = 'aaaaaaaaaaaa0000000000000000000000000000000000000000000000000000';
+
+    function shieldOptions(packets: RawPacket[], showFilterShield: boolean) {
+      return {
+        packets,
+        contacts: [createContact(aliceKey, 'Alice')],
+        config: createConfig(selfKey),
+        repeaterAdvertPaths: [],
+        showAmbiguousPaths: true,
+        showAmbiguousNodes: true,
+        useAdvertPathHints: false,
+        collapseLikelyKnownSiblingRepeaters: false,
+        splitAmbiguousByTraffic: false,
+        chargeStrength: -200,
+        letEmDrift: false,
+        particleSpeedMultiplier: 1,
+        observationWindowSec: 1,
+        pruneStaleNodes: false,
+        pruneStaleMinutes: 5,
+        showFilterShield,
+      };
+    }
+
+    function filteredPacket(): RawPacket {
+      packetFixtures.set('gt-filtered', {
+        payloadType: PayloadType.TextMessage,
+        messageHash: 'gt-filtered',
+        pathBytes: ['32'],
+        srcHash: 'aaaaaaaaaaaa',
+        dstHash: 'ffffffffffff',
+        advertPubkey: null,
+        groupTextSender: null,
+        anonRequestPubkey: null,
+      });
+      return { ...createPacket('gt-filtered'), filtered_reason: 'geofence' };
+    }
+
+    it('marks only the final hop into the self node with the filter reason', () => {
+      vi.useFakeTimers();
+      try {
+        const { result } = renderHook(() =>
+          useVisualizerData3D(shieldOptions([filteredPacket()], true))
+        );
+        act(() => vi.advanceTimersByTime(1500));
+        const particles = result.current.particles;
+        expect(particles.length).toBeGreaterThanOrEqual(2);
+        const last = particles.filter((p) => p.toNodeId === 'self');
+        const earlier = particles.filter((p) => p.toNodeId !== 'self');
+        expect(last.map((p) => p.filteredReason)).toEqual(['geofence']);
+        expect(earlier.every((p) => p.filteredReason === undefined)).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('marks nothing when the shield is switched off', () => {
+      vi.useFakeTimers();
+      try {
+        const { result } = renderHook(() =>
+          useVisualizerData3D(shieldOptions([filteredPacket()], false))
+        );
+        act(() => vi.advanceTimersByTime(1500));
+        expect(result.current.particles.length).toBeGreaterThan(0);
+        expect(result.current.particles.every((p) => p.filteredReason === undefined)).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });

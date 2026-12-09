@@ -1,0 +1,257 @@
+# Changes in the meshdevelop fork
+
+This fork ([meshdevelop/remoteterm-meshcore](https://github.com/meshdevelop/remoteterm-meshcore)) is based on
+[statico/remoteterm-meshcore](https://github.com/statico/remoteterm-meshcore) **3.30.0**. It adds a set of
+client-side spam filters for channel messages, a few Home Assistant improvements and some smaller features.
+
+The changes came out of daily use on the Dutch MeshCore network, where a few nodes flood the Public channel
+with spam and replays. Everything is meant to be offered upstream; since upstream accepts issues rather than
+pull requests, each section below is written so it can be used as the body of an upstream issue on its own.
+
+## Overview
+
+| # | Change | Default | Section |
+|---|--------|---------|---------|
+| 1 | Auto-resend: ignore echoes from selected repeaters | off (empty list) | [→](#1-auto-resend-ignore-echoes-from-selected-repeaters) |
+| 2 | Replay filter (same text, different sender timestamp) | off | [→](#2-replay-filter) |
+| 3 | Message-age limit and malformed-message filter | off | [→](#3-message-age-limit-and-malformed-message-filter) |
+| 4 | 1-byte-path filter and repeated-hop filter | off | [→](#4-1-byte-path-filter-and-repeated-hop-filter) |
+| 5 | Geofence filter for channel messages | off (radius 0) | [→](#5-geofence-filter) |
+| 6 | Repeater locations imported from the MeshCore map | off | [→](#6-repeater-locations-from-the-meshcore-map) |
+| 7 | Per-channel filter settings | follows global | [→](#7-per-channel-filter-settings) |
+| 8 | Visibility: hidden-message counters, "Why was this kept?", filter shield | on when filters hide something | [→](#8-seeing-what-the-filters-do) |
+| 9 | Home Assistant: per-channel counters, entities kept across restarts | counters opt-in; restart behaviour always | [→](#9-home-assistant) |
+| 10 | Queued/history messages coming back on the wrong channel | always on | [→](#10-queued-messages-on-the-wrong-channel) |
+| 11 | `meshcore://` contact link field in New Contact | always on | [→](#11-meshcore-contact-link-field) |
+
+All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
+With all settings at their defaults the fork behaves like upstream, apart from items 9 (restart behaviour), 10
+and 11.
+
+### Fit with upstream's guiding principles
+
+- **No automated radio traffic is added.** Item 1 only changes *when* the existing single auto-resend
+  triggers; it never sends more than upstream does.
+- **No internet traffic enters the mesh.** Item 6 downloads repeater locations into the local database to help
+  the geofence and the route map. Nothing from it is transmitted.
+- Filtered messages are not stored, broadcast, pushed or fanned out, but their raw packets stay in the packet
+  feed, so nothing disappears without a trace.
+
+### Notes for merging
+
+- **Migration numbers.** This fork uses migrations `_070` – `_078` for its own columns. Upstream's
+  `_070_reach_settings` and `_071_summary_providers` were renumbered to `_079` and `_080` here (both are
+  idempotent, so the order doesn't matter for existing databases). If upstream takes these changes, the fork's
+  migrations need new numbers after upstream's latest one.
+- Every feature has backend and frontend tests; `./scripts/quality/all_quality.sh` passes.
+- `scripts/explain_geofence.py` is a read-only diagnostic CLI over the same code as "Why was this kept?".
+
+---
+
+## 1. Auto-resend: ignore echoes from selected repeaters
+
+**Problem.** The channel echo watchdog resends a message once when it hears no echo. A nearby repeater that
+echoes your messages but doesn't get them any further (bad location, poor links onward) makes every message
+look "heard", so the resend never happens.
+
+**What it does.** New setting `auto_resend_ignore_repeaters`: a list of hex public-key prefixes (1–32 whole
+bytes). The watchdog treats a message as unheard when *every* echo's path consists only of ignored repeaters,
+and then resends it once, as before. An echo still counts as heard when any hop is not on the list, when it has
+no hops, or when no path was stored. Empty list = upstream behaviour.
+
+**Where.** Settings → Radio, "Ignore Echoes From Repeaters" under the auto-resend toggle.
+
+**Commit.** `d7ba6e8` · migration `_070`.
+
+## 2. Replay filter
+
+**Problem.** Spam nodes re-transmit channel messages they heard earlier as new packets (same text, new sender
+timestamp), sometimes hours later. These show up as fresh duplicates and as unread messages.
+
+**What it does.** Setting `replay_filter_hours` (0 = off, max 168). An incoming channel message whose text
+(sender name included) matches a message on the same channel received within that window, but with a
+different sender timestamp, is hidden. Echoes with the same timestamp still go through the normal duplicate
+path. The window applies on both sides of `received_at`, so historical decryption in any order keeps the first
+copy. A replay of one of your own messages is hidden too.
+
+The comparison ignores invisible format characters (zero-width spaces/joiners, BOM, word joiner), runs of
+whitespace, leading/trailing whitespace and whitespace before a colon, because replays were seen with padding
+added (`"WKP A    : Kliko    "` vs `"WKP A: Kliko"`). Case, punctuation and emoji still count.
+
+The raw packet is linked to the original message, so it stays traceable and isn't re-decrypted later.
+
+**Where.** Settings → Radio, "Hide Replayed Channel Messages"; per channel, see section 7.
+
+**Commits.** `db5554c`, `5b90b10` · migration `_071`.
+
+## 3. Message-age limit and malformed-message filter
+
+**Problem.** Late replays and spam stamped in the future (to stay at the top of the list) have sender
+timestamps far from the time they arrive. Some packets carry no text or a zero timestamp.
+
+Both ideas come from the Dutch-MeshCore repeater packet filter, applied here on the client.
+
+**What it does.**
+
+- `message_age_limit_minutes` (0 = off): hide channel messages whose sender timestamp is more than N minutes
+  before or after the time they were received.
+- `malformed_filter` (off): hide channel messages with a zero timestamp, a timestamp more than a week off, or no
+  text. (Invalid UTF-8 is already rejected by the decoder.)
+
+Both are judged against `received_at`, so historical decryption gives the same verdict.
+
+**Where.** Settings → Radio, "Message Age Limit" and "Hide Malformed Channel Messages"; per channel, see
+section 7.
+
+**Commit.** `bf21641` · migration `_075`.
+
+## 4. 1-byte-path filter and repeated-hop filter
+
+**1-byte paths.** Paths with 1-byte hop hashes (old firmware or default settings) are too short to tell
+repeaters apart, so the geofence can hardly judge them. `one_byte_filter` (off) hides channel messages with a
+1-byte path. Zero-hop messages are not affected.
+
+**Repeated hop.** A repeater forwards a packet only once, so the same 2- or 3-byte hash appearing twice in one
+route means a forged path: a spammer's made-up start (e.g. `77A8 → 8888 → A299 → 8888`) or a replay that kept
+its original route and travelled back over it. In this fork's database, all ~1,300 stored routes with a repeated
+hop were spam and none were genuine. `repeated_hop_filter` (off) hides them. 1-byte paths are not judged here
+(collisions are common).
+
+**Where.** Settings → Radio, "Hide Messages with 1-Byte Paths" and "Hide Messages with a Repeated Hop"; per
+channel, see section 7.
+
+**Commits.** `7677c44`, `cd7c77c` · migrations `_077`, `_078`.
+
+## 5. Geofence filter
+
+**Problem.** Spam often comes from one area. Filtering by hop count would also hide genuine long-distance
+messages, which for many users is the fun part of the mesh. What matters is *where a message entered the
+mesh*.
+
+**What it does.** Hide incoming channel messages that enter the mesh inside a circle (`geofence_lat`,
+`geofence_lon`, `geofence_radius_km`; radius 0 = off). The origin is decided from the start of the path, using
+repeaters with a known location:
+
+- Each hop resolves to the repeaters matching its hash that have a known location (from heard adverts, and
+  optionally from the MeshCore map, section 6).
+- **A unique 3-byte hop 1** with exactly one located match decides on its own (hop 1 heard the sender
+  directly, and a 3-byte hash practically never collides).
+- Otherwise **the first three hops that can be placed vote**; the message is hidden when most are inside. A tie
+  keeps it.
+- **Ambiguous hops** (a short hash matching repeaters inside and outside) are resolved to the candidate nearest
+  the closest hop with a single known location (within 80 km and at least twice as near as the others). If that
+  fails and it is hop 1, it votes inside as soon as one candidate is inside.
+- **A repeated hash** (see section 4) counts once, at its first occurrence, and only with its inside
+  candidates: it can point to the circle but never help a message escape it.
+- Hops without a located match don't vote. With no decisive hop the message is kept.
+
+Always let through:
+
+- messages that `@[mention]` this radio,
+- messages within `geofence_reply_window_minutes` (default 10) after your own post on that channel, so
+  conversations with people inside the circle still work,
+- echoes of a message that is already stored, so its paths keep being added.
+
+Each rule came from a real spam path that got through an earlier version; the commit messages describe them.
+
+**Where.** Settings → Radio, "Geofence Channel Messages" (centre, radius, reply window). Which channels are
+geofenced is set per channel (section 7).
+
+**Commits.** `89a2ee3`, `5bc5b49`, `551f3b3`, `fbd17ef`, `5fdd71a`, `a1a3231`, `23c58c4` · migration `_072`.
+
+## 6. Repeater locations from the MeshCore map
+
+**Problem.** Many hops in spam paths are repeaters your radio never heard advertising with a location, so the
+geofence skipped them and only found a located hop far down the path, outside the circle.
+
+**What it does.** `map_import_enabled` (off) and `map_import_radius_km` (default 300). Once a day, and on
+demand, the server fetches `map.meshcore.io/api/v1/nodes` and keeps repeaters and room servers within the
+radius of the geofence centre and on the radio's frequency. They are stored in a separate
+`map_repeater_locations` table, not in contacts. Locations from heard adverts always win.
+
+- The geofence uses them for 2- and 3-byte paths only. With ~1,500 imported repeaters a 1-byte hash matches
+  about six per hop, which would make the result random.
+- The route map shows them too: a contact without a heard location takes the map location, and map-only
+  repeaters appear as `<name> (map)`. 1-byte paths resolve against heard contacts only.
+
+**Where.** Settings → Radio, "Repeater Locations from the MeshCore Map" (checkbox, radius, "Import now", last
+import status). API: `POST /settings/map-import`, `GET /settings/map-import/locations`.
+
+**Commits.** `0f9741c`, `83189bd`, `3ab9a54` · migration `_073`.
+
+## 7. Per-channel filter settings
+
+**Problem.** Spam is mostly a Public-channel problem; a local channel may want different rules or none.
+
+**What it does.** Each channel can override the filters: geofence on/off (centre and radius stay global),
+replay window and age limit (default / off / custom), and malformed, 1-byte and repeated-hop filters (default /
+hide / show). "Default" follows the global value. Resolution lives in `services/channel_filters.py`.
+
+**Where.** Channel header → filter button ("Spam filters for this channel"). API: `POST /channels/{key}/filters`.
+
+**Commit.** `eecadff` · migration `_076` (moves the earlier global geofence channel list into the channels
+table).
+
+## 8. Seeing what the filters do
+
+Filters drop messages silently, so the fork adds three ways to see what they catch:
+
+- **Hidden-message counters.** One row per distinct hidden message (hash of text + sender timestamp), so
+  echoes via other routes and historical re-decryption count once. The channel info pane shows a "Hidden by
+  filters" table (1h / 24h / 48h / 7d / all) once anything was hidden. Commits `f87be8f` · migration `_074`.
+- **"Why was this kept?"** In the route dialog of an incoming channel message: the message id (click to copy)
+  and a button that re-runs every filter on the stored message with the current settings and locations. It
+  shows each filter's verdict, the earlier copy for a replay, and per route the hops with their located
+  candidates, distances, votes and the geofence verdict. API: `GET /messages/{id}/filter-explain`. CLI:
+  `scripts/explain_geofence.py`. Commits `a12a3b5`, `c72fd0f`.
+- **Filter shield.** `raw_packet` broadcasts carry a `filtered_reason`. In the visualizer a translucent shield
+  around the self node flashes in the reason's colour and the packet bounces back ("Show filter shield", on by
+  default). The packet feed shows a "Hidden: <filter>" badge. Commit `530b127`.
+
+## 9. Home Assistant
+
+- **Per-channel counters.** The HA MQTT Discovery module gets a "Channel Counters" picker. Each selected channel
+  becomes an HA device with running totals (`total_increasing`) and last-hour values for messages and for each
+  filter (Replays Hidden, Geofenced, Age Hidden, Malformed, 1-Byte Hidden, Repeated Hop Hidden, Hidden).
+  Published on `{prefix}/ch_<key12>/stats` at most once a minute. Commits `34fd6c8`, `6a1a3c2`.
+- **Entities kept across restarts.** Upstream publishes empty retained discovery configs on every stop of the
+  HA module, so HA deletes all devices and entities and recreates them a minute or two later; entity
+  customisations can get lost. The fork leaves the configs in place and publishes a retained `offline` on an
+  availability topic instead (also as MQTT last will, `online` on connect). Entities are only removed when the
+  integration is deleted or disabled, via a new `FanoutModule.retire()` hook. Commit `eb3f2c1`.
+
+## 10. Queued messages on the wrong channel
+
+The companion reports queued channel messages by slot number. After a restart they are resolved against the
+slots as they are then; if a slot was reloaded with another channel since (TCP radios reload a slot before
+every send), old messages came back as path-less copies on the wrong channel. With meshcomod firmware the same
+happens when a reconnect lands on another TCP client slot: its 128-entry history ring is handed out again.
+
+A fallback (slot-number) message is now skipped when its exact text + sender timestamp is already stored on
+another channel, when (with the replay filter on) its text is stored on another channel within the replay
+window, or when it was recorded as filtered. Commits `28788aa`, `1d87079`, `d1e0f9f`.
+
+## 11. `meshcore://` contact link field
+
+The New Contact tab gets a field for pasting a link from a MeshCore contact QR code
+(`meshcore://contact/add?name=...&public_key=...&type=...`), which fills in name, public key and type. Invalid
+links and unsupported types show an inline error. Commit `1faf8e7`.
+
+---
+
+## Suggested upstream issues
+
+Upstream prefers small, comprehensible changes, so these could be filed as separate issues, roughly in this
+order (later ones build on earlier ones):
+
+1. Auto-resend: ignore echoes from selected repeaters (section 1)
+2. Queued messages on the wrong channel (section 10) — a bug fix, independent of the filters
+3. Home Assistant: keep entities across restarts (section 9, second part) — a bug fix
+4. `meshcore://` contact link field (section 11)
+5. Channel spam filters: replay, age, malformed, 1-byte, repeated hop, with per-channel settings and counters
+   (sections 2, 3, 4, 7, 8 counters)
+6. Geofence filter with map-imported repeater locations (sections 5, 6)
+7. Filter diagnostics: "Why was this kept?" and the filter shield (section 8)
+8. Home Assistant per-channel counters (section 9, first part)
+
+Each issue can link to the relevant commits in this fork as a reference implementation.

@@ -59,6 +59,8 @@ export interface UseVisualizerData3DOptions {
   observationWindowSec: number;
   pruneStaleNodes: boolean;
   pruneStaleMinutes: number;
+  /** Deflect packets hidden by the channel filters off a shield around the self node. */
+  showFilterShield?: boolean;
 }
 
 export interface VisualizerData3D {
@@ -119,6 +121,7 @@ export function useVisualizerData3D({
   observationWindowSec,
   pruneStaleNodes,
   pruneStaleMinutes,
+  showFilterShield = true,
 }: UseVisualizerData3DOptions): VisualizerData3D {
   const networkStateRef = useRef(createPacketNetworkState(config?.name || 'Me'));
   const nodesRef = useRef<Map<string, GraphNode>>(new Map());
@@ -132,6 +135,7 @@ export function useVisualizerData3D({
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const speedMultiplierRef = useRef(particleSpeedMultiplier);
   const observationWindowRef = useRef(observationWindowSec * 1000);
+  const showFilterShieldRef = useRef(showFilterShield);
   const stretchRafRef = useRef<number | null>(null);
   const [stats, setStats] = useState({ processed: 0, animated: 0, nodes: 0, links: 0 });
   const [, setProjectionVersion] = useState(0);
@@ -155,6 +159,10 @@ export function useVisualizerData3D({
   useEffect(() => {
     observationWindowRef.current = observationWindowSec * 1000;
   }, [observationWindowSec]);
+
+  useEffect(() => {
+    showFilterShieldRef.current = showFilterShield;
+  }, [showFilterShield]);
 
   useEffect(() => {
     const sim = forceSimulation<GraphNode, GraphLink>([])
@@ -368,7 +376,13 @@ export function useVisualizerData3D({
       const dedupedPath = dedupeConsecutive(path.nodes);
       if (dedupedPath.length < 2) continue;
 
+      const lastHop = dedupedPath.length - 2;
       for (let i = 0; i < dedupedPath.length - 1; i++) {
+        const deflected =
+          i === lastHop &&
+          dedupedPath[i + 1] === 'self' &&
+          pending.filteredReason !== undefined &&
+          showFilterShieldRef.current;
         particlesRef.current.push({
           linkKey: buildLinkKey(dedupedPath[i], dedupedPath[i + 1]),
           progress: -i,
@@ -377,6 +391,7 @@ export function useVisualizerData3D({
           label: pending.label,
           fromNodeId: dedupedPath[i],
           toNodeId: dedupedPath[i + 1],
+          ...(deflected ? { filteredReason: pending.filteredReason } : {}),
         });
       }
     }
@@ -432,6 +447,9 @@ export function useVisualizerData3D({
           snr: packet.snr ?? null,
           timestamp: now,
         });
+        if (packet.filtered_reason && !existing.filteredReason) {
+          existing.filteredReason = packet.filtered_reason;
+        }
       } else {
         const existingTimer = timersRef.current.get(packetKey);
         if (existingTimer) {
@@ -444,6 +462,7 @@ export function useVisualizerData3D({
           paths: [{ nodes: projectedPath.nodes, snr: packet.snr ?? null, timestamp: now }],
           firstSeen: now,
           expiresAt: now + windowMs,
+          ...(packet.filtered_reason ? { filteredReason: packet.filtered_reason } : {}),
         });
         timersRef.current.set(
           packetKey,

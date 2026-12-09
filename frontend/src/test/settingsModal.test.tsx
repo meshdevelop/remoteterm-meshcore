@@ -79,6 +79,21 @@ const baseSettings: AppSettings = {
   tracked_telemetry_repeaters: [],
   tracked_telemetry_contacts: [],
   auto_resend_channel: false,
+  auto_resend_ignore_repeaters: [],
+  replay_filter_hours: 0,
+  geofence_lat: null,
+  geofence_lon: null,
+  geofence_radius_km: 0,
+  geofence_channels: [],
+  geofence_reply_window_minutes: 10,
+  message_age_limit_minutes: 0,
+  malformed_filter: false,
+  one_byte_filter: false,
+  repeated_hop_filter: false,
+  map_import_enabled: false,
+  map_import_radius_km: 300,
+  map_import_last_at: null,
+  map_import_count: 0,
   telemetry_interval_hours: 8,
   telemetry_routed_hourly: false,
   ollama_enabled: false,
@@ -482,6 +497,141 @@ describe('SettingsModal', () => {
     await waitFor(() => {
       expect(onSaveAppSettings).toHaveBeenCalledWith({ send_gap_seconds: 6.5 });
     });
+  });
+
+  it('saves the replay filter window', async () => {
+    const { onSaveAppSettings } = renderModal();
+    openRadioSection();
+
+    fireEvent.change(screen.getByLabelText('Hide Replayed Channel Messages'), {
+      target: { value: '24' },
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    await waitFor(() => {
+      expect(onSaveAppSettings).toHaveBeenCalledWith({ replay_filter_hours: 24 });
+    });
+  });
+
+  it('saves the geofence settings', async () => {
+    const { onSaveAppSettings } = renderModal();
+    openRadioSection();
+
+    fireEvent.change(screen.getByLabelText('Centre latitude'), { target: { value: '52.37' } });
+    fireEvent.change(screen.getByLabelText('Centre longitude'), { target: { value: '4.9' } });
+    fireEvent.change(screen.getByLabelText('Radius (km, 0 = off)'), { target: { value: '20' } });
+    fireEvent.change(screen.getByLabelText('Reply window'), { target: { value: '15' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    await waitFor(() => {
+      expect(onSaveAppSettings).toHaveBeenCalledWith({
+        geofence_radius_km: 20,
+        geofence_lat: 52.37,
+        geofence_lon: 4.9,
+        geofence_reply_window_minutes: 15,
+      });
+    });
+  });
+
+  it('saves the age limit and malformed filter', async () => {
+    const { onSaveAppSettings } = renderModal();
+    openRadioSection();
+
+    fireEvent.change(screen.getByLabelText('Message Age Limit'), { target: { value: '90' } });
+    fireEvent.click(screen.getByLabelText('Hide Malformed Channel Messages'));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    await waitFor(() => {
+      expect(onSaveAppSettings).toHaveBeenCalledWith({
+        message_age_limit_minutes: 90,
+        malformed_filter: true,
+      });
+    });
+  });
+
+  it('saves the map import settings', async () => {
+    const { onSaveAppSettings } = renderModal();
+    openRadioSection();
+
+    fireEvent.change(screen.getByLabelText('Centre latitude'), { target: { value: '52.37' } });
+    fireEvent.change(screen.getByLabelText('Centre longitude'), { target: { value: '4.9' } });
+    fireEvent.click(screen.getByLabelText('Repeater Locations from the MeshCore Map'));
+    fireEvent.change(screen.getByLabelText('Import radius (km)'), { target: { value: '250' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    await waitFor(() => {
+      expect(onSaveAppSettings).toHaveBeenCalledWith({
+        geofence_lat: 52.37,
+        geofence_lon: 4.9,
+        map_import_enabled: true,
+        map_import_radius_km: 250,
+      });
+    });
+  });
+
+  it('requires a geofence centre when the radius is set', async () => {
+    const { onSaveAppSettings } = renderModal();
+    openRadioSection();
+
+    fireEvent.change(screen.getByLabelText('Radius (km, 0 = off)'), { target: { value: '20' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    expect(
+      await screen.findByText('Set the geofence centre latitude and longitude')
+    ).toBeInTheDocument();
+    expect(onSaveAppSettings).not.toHaveBeenCalled();
+  });
+
+  it('rejects a replay filter window outside 0-168 hours', async () => {
+    const { onSaveAppSettings } = renderModal();
+    openRadioSection();
+
+    fireEvent.change(screen.getByLabelText('Hide Replayed Channel Messages'), {
+      target: { value: '200' },
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    expect(await screen.findByText(/Replay filter must be/)).toBeTruthy();
+    expect(onSaveAppSettings).not.toHaveBeenCalled();
+  });
+
+  it('hides the ignored-repeaters field while auto-resend is off', () => {
+    renderModal();
+    openRadioSection();
+    expect(screen.queryByLabelText('Ignore Echoes From Repeaters')).toBeNull();
+  });
+
+  it('saves ignored repeaters as normalized prefixes', async () => {
+    const { onSaveAppSettings } = renderModal({
+      appSettings: { ...baseSettings, auto_resend_channel: true },
+    });
+    openRadioSection();
+
+    fireEvent.change(screen.getByLabelText('Ignore Echoes From Repeaters'), {
+      target: { value: '3DD6, a6d717' },
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    await waitFor(() => {
+      expect(onSaveAppSettings).toHaveBeenCalledWith({
+        auto_resend_ignore_repeaters: ['3dd6', 'a6d717'],
+      });
+    });
+  });
+
+  it('rejects ignored repeaters that are not whole hex bytes', async () => {
+    const { onSaveAppSettings } = renderModal({
+      appSettings: { ...baseSettings, auto_resend_channel: true },
+    });
+    openRadioSection();
+
+    fireEvent.change(screen.getByLabelText('Ignore Echoes From Repeaters'), {
+      target: { value: '3dd' },
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    expect(await screen.findByText(/must be hex key prefixes/)).toBeTruthy();
+    expect(onSaveAppSettings).not.toHaveBeenCalled();
   });
 
   it('does not save max contacts when unchanged', async () => {

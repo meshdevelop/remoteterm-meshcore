@@ -1,15 +1,34 @@
 import logging
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from app.models import Message, MessagePath
-from app.repository import ContactRepository, MessageRepository, RawPacketRepository
+from app.repository import (
+    AppSettingsRepository,
+    ContactRepository,
+    MessageRepository,
+    RawPacketRepository,
+)
 
 if TYPE_CHECKING:
     from app.decoder import DecryptedDirectMessage
 
 logger = logging.getLogger(__name__)
+
+# Which channel filter dropped the message being ingested in this task, if any.
+# The packet processor resets it before storing a decrypted channel message and
+# reads it afterwards, so the raw_packet broadcast can say why the message was
+# hidden (packet feed label, visualizer shield).
+channel_filter_reason: ContextVar[str | None] = ContextVar("channel_filter_reason", default=None)
+
+
+async def _record_filtered(**kwargs: Any) -> None:
+    """Count a hidden channel message and note the reason for this ingest."""
+    channel_filter_reason.set(kwargs["reason"])
+    await MessageRepository.record_filtered_channel_message(**kwargs)
+
 
 BroadcastFn = Callable[..., Any]
 LOG_MESSAGE_PREVIEW_LEN = 32
@@ -263,6 +282,154 @@ async def handle_duplicate_message(
     )
 
 
+async def find_channel_replay(
+    *,
+    conversation_key: str,
+    text: str,
+    sender_timestamp: int | None,
+    received_at: int,
+    channel_name: str | None,
+) -> int | None:
+    """Return the id of the message an incoming channel message replays, if any.
+
+    Off unless a replay window applies to this channel (global
+    ``replay_filter_hours`` or the channel's own). Sender names in channel messages
+    are unsigned, so a replay can't be told apart by sender; it is matched on
+    channel + exact text + a different sender timestamp within the window.
+    """
+    from app.services.channel_filters import channel_filters
+
+    hours = (await channel_filters(conversation_key)).replay_hours
+    if hours <= 0:
+        return None
+    original_id = await MessageRepository.find_channel_replay_original(
+        conversation_key=conversation_key,
+        text=text,
+        sender_timestamp=sender_timestamp,
+        received_at=received_at,
+        window_seconds=hours * 3600,
+    )
+    if original_id is not None:
+        await _record_filtered(
+            conversation_key=conversation_key,
+            reason="replay",
+            text=text,
+            sender_timestamp=sender_timestamp,
+            received_at=received_at,
+        )
+        logger.info(
+            'Dropped replayed channel message "%s" for %r (replays msg ID %d)',
+            truncate_for_log(text),
+            _format_channel_log_target(channel_name, conversation_key),
+            original_id,
+        )
+    return original_id
+
+
+async def drop_by_basic_filters(
+    *,
+    conversation_key: str,
+    channel_name: str | None,
+    text: str,
+    message_text: str,
+    sender_timestamp: int | None,
+    received_at: int,
+    path: str | None = None,
+    path_len: int | None = None,
+) -> bool:
+    """Malformed, 1-byte-path, repeated-hop and message-age checks for an incoming channel message.
+
+    Both compare the sender timestamp with ``received_at`` (the time we heard
+    the packet; for historical decryption the original receive time), so a
+    re-run judges a message the same way. Invalid UTF-8 never gets here: the
+    decoder rejects it.
+    """
+    from app.services.channel_filters import basic_filter_checks, channel_filters
+
+    filters = await channel_filters(conversation_key)
+    checks = basic_filter_checks(
+        filters,
+        message_text=message_text,
+        sender_timestamp=sender_timestamp,
+        received_at=received_at,
+        path=path,
+        path_len=path_len,
+    )
+    hit = next((check for check in checks if check.hides), None)
+    reason = hit.reason if hit else None
+    detail = hit.detail if hit else ""
+    if reason is None:
+        return False
+    await _record_filtered(
+        conversation_key=conversation_key,
+        reason=reason,
+        text=text,
+        sender_timestamp=sender_timestamp,
+        received_at=received_at,
+    )
+    logger.info(
+        'Dropped channel message "%s" for %r: %s (%s)',
+        truncate_for_log(text),
+        _format_channel_log_target(channel_name, conversation_key),
+        reason,
+        detail,
+    )
+    return True
+
+
+async def drop_by_geofence(
+    *,
+    conversation_key: str,
+    channel_name: str | None,
+    text: str,
+    sender_timestamp: int | None,
+    path: str | None,
+    path_len: int | None,
+    received_at: int,
+) -> bool:
+    """True when an incoming channel message comes from inside the geofence.
+
+    An echo of a message we already stored (ours, or one that came in by a
+    route that passed) is never dropped, so its path still gets recorded.
+    """
+    from app.services.geofence import check_channel_geofence
+
+    origin = await check_channel_geofence(
+        conversation_key=conversation_key,
+        channel_name=channel_name,
+        text=text,
+        path=path,
+        path_len=path_len,
+        received_at=received_at,
+    )
+    if origin is None:
+        return False
+    existing = await MessageRepository.get_by_content(
+        msg_type="CHAN",
+        conversation_key=conversation_key,
+        text=text,
+        sender_timestamp=sender_timestamp,
+    )
+    if existing is not None:
+        return False
+    await _record_filtered(
+        conversation_key=conversation_key,
+        reason="geofence",
+        text=text,
+        sender_timestamp=sender_timestamp,
+        received_at=received_at,
+    )
+    logger.info(
+        'Dropped channel message "%s" for %r: origin inside the geofence (%d of %d: %s)',
+        truncate_for_log(text),
+        _format_channel_log_target(channel_name, conversation_key),
+        origin.inside_votes,
+        len(origin.votes),
+        origin.describe(),
+    )
+    return True
+
+
 async def create_message_from_decrypted(
     *,
     packet_id: int,
@@ -292,6 +459,44 @@ async def create_message_from_decrypted(
         candidates = await ContactRepository.get_by_name(sender)
         if len(candidates) == 1:
             resolved_sender_key = candidates[0].public_key
+
+    if await drop_by_basic_filters(
+        conversation_key=channel_key_normalized,
+        channel_name=channel_name,
+        text=text,
+        message_text=message_text,
+        sender_timestamp=timestamp,
+        received_at=received,
+        path=path,
+        path_len=path_len,
+    ):
+        return None
+
+    replayed_id = await find_channel_replay(
+        conversation_key=channel_key_normalized,
+        text=text,
+        sender_timestamp=timestamp,
+        received_at=received,
+        channel_name=channel_name,
+    )
+    if replayed_id is not None:
+        # Link the packet to the original so it isn't re-decrypted later and
+        # stays traceable in the packet view; the message itself isn't stored.
+        await RawPacketRepository.mark_decrypted(packet_id, replayed_id)
+        return None
+
+    if await drop_by_geofence(
+        conversation_key=channel_key_normalized,
+        channel_name=channel_name,
+        text=text,
+        sender_timestamp=timestamp,
+        path=path,
+        path_len=path_len,
+        received_at=received,
+    ):
+        # Not stored, broadcast, pushed or fanned out. The raw packet stays in
+        # the packet feed (undecrypted); historical decryption filters it again.
+        return None
 
     msg_id = await MessageRepository.create(
         msg_type="CHAN",
@@ -449,11 +654,89 @@ async def create_fallback_channel_message(
     conversation_key_normalized = conversation_key.upper()
     text = f"{sender_name}: {message_text}" if sender_name else message_text
 
+    # The companion reports channel messages by slot number only. When a slot
+    # was reloaded with another channel since the message was decrypted (TCP
+    # radios reload a slot before every send; queued messages are drained at
+    # startup), the slot resolves to the wrong channel. A message we already
+    # stored on another channel, same text and sender timestamp, is that same
+    # message: don't store a copy on the wrong channel.
+    twin = await MessageRepository.find_channel_twin_elsewhere(
+        conversation_key=conversation_key_normalized,
+        text=text,
+        sender_timestamp=sender_timestamp,
+    )
+    if twin is None:
+        # Replays the replay filter hid on the right channel have no exact twin
+        # (other sender timestamp). With the replay filter on, the same text on
+        # another channel within its window is treated the same way.
+        hours = (await AppSettingsRepository.get()).replay_filter_hours or 0
+        if hours > 0:
+            twin = await MessageRepository.find_channel_text_elsewhere(
+                conversation_key=conversation_key_normalized,
+                text=text,
+                around=sender_timestamp,
+                window_seconds=hours * 3600,
+            )
+    if twin is None and await MessageRepository.was_filtered_on_any_channel(
+        text=text, sender_timestamp=sender_timestamp
+    ):
+        # The companion can hand out its message history again (meshcomod keeps a
+        # per-client history ring; a new TCP connection slot starts from the oldest
+        # entry). Without a path the geofence can't judge such a copy, so a message
+        # a filter already hid must not come back this way.
+        logger.warning(
+            "Skipped fallback channel message for %r: it was already hidden by a filter",
+            _format_channel_log_target(channel_name, conversation_key_normalized),
+        )
+        return None
+    if twin is not None:
+        logger.warning(
+            "Skipped fallback channel message for %r: same message stored as msg ID %d on "
+            "channel %s (radio channel slot was reassigned)",
+            _format_channel_log_target(channel_name, conversation_key_normalized),
+            twin[0],
+            twin[1],
+        )
+        return None
+
     resolved_sender_key: str | None = None
     if sender_name:
         candidates = await ContactRepository.get_by_name(sender_name)
         if len(candidates) == 1:
             resolved_sender_key = candidates[0].public_key
+
+    if await drop_by_basic_filters(
+        conversation_key=conversation_key_normalized,
+        channel_name=channel_name,
+        text=text,
+        message_text=message_text,
+        sender_timestamp=sender_timestamp,
+        received_at=received_at,
+    ):
+        return None
+
+    if (
+        await find_channel_replay(
+            conversation_key=conversation_key_normalized,
+            text=text,
+            sender_timestamp=sender_timestamp,
+            received_at=received_at,
+            channel_name=channel_name,
+        )
+        is not None
+    ):
+        return None
+
+    if await drop_by_geofence(
+        conversation_key=conversation_key_normalized,
+        channel_name=channel_name,
+        text=text,
+        sender_timestamp=sender_timestamp,
+        path=path,
+        path_len=path_len,
+        received_at=received_at,
+    ):
+        return None
 
     msg_id = await MessageRepository.create(
         msg_type="CHAN",

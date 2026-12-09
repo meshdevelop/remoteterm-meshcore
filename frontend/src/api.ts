@@ -3,6 +3,8 @@ import type {
   AppSettings,
   AppSettingsUpdate,
   BulkCreateHashtagChannelsResult,
+  ChannelFilters,
+  MapRepeaterLocation,
   Channel,
   ChannelDetail,
   ChannelUnreadSummary,
@@ -29,6 +31,7 @@ import type {
   PathDiscoveryResponse,
   PushSubscriptionInfo,
   ResendChannelMessageResponse,
+  FilterExplanation,
   RepeaterAclResponse,
   RepeaterAdvertIntervalsResponse,
   RepeaterLoginResponse,
@@ -246,6 +249,12 @@ export const api = {
       body: JSON.stringify({ flood_scope_override: floodScopeOverride }),
     }),
 
+  setChannelFilters: (key: string, filters: ChannelFilters) =>
+    fetchJson<Channel>(`/channels/${key}/filters`, {
+      method: 'POST',
+      body: JSON.stringify(filters),
+    }),
+
   setChannelPathHashModeOverride: (key: string, pathHashModeOverride: number | null) =>
     fetchJson<Channel>(`/channels/${key}/path-hash-mode-override`, {
       method: 'POST',
@@ -313,6 +322,9 @@ export const api = {
       { method: 'POST' }
     ),
 
+  getFilterExplanation: (messageId: number) =>
+    fetchJson<FilterExplanation>(`/messages/${messageId}/filter-explain`),
+
   // Packets
   getPacket: (packetId: number) => fetchJson<RawPacket>(`/packets/${packetId}`),
   /** One page of stored packets, newest first. `before` is the last packet of the previous page. */
@@ -364,6 +376,8 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(settings),
     }),
+  runMapImport: () => fetchJson<AppSettings>('/settings/map-import', { method: 'POST' }),
+  getMapRepeaterLocations: () => fetchJson<MapRepeaterLocation[]>('/settings/map-import/locations'),
 
   // Block lists
   toggleBlockedKey: (key: string) =>

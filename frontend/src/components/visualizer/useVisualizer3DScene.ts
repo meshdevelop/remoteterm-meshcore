@@ -3,15 +3,49 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 
-import { COLORS, getLinkId } from '../../utils/visualizerUtils';
+import {
+  BOUNCE_DISTANCE,
+  COLORS,
+  filterReasonColor,
+  getLinkId,
+  SHIELD_DURATION_MS,
+  type Particle,
+} from '../../utils/visualizerUtils';
 import type { VisualizerData3D } from './useVisualizerData3D';
 import {
   arraysEqual,
   getBaseNodeColor,
   getSceneNodeLabel,
   growFloat32Buffer,
+  prefersReducedMotion,
   type NodeMeshData,
 } from './shared';
+
+/** Radius of the self node sphere; the shield starts just outside it. */
+const SELF_NODE_RADIUS = 12;
+
+interface ShieldState {
+  mesh: THREE.Mesh;
+  startedAt: number;
+}
+
+/**
+ * Flash the filter shield around the self node in a reason's colour. A new
+ * deflection restarts the flash; with reduced motion it only fades.
+ */
+function updateShield(shield: ShieldState, selfPos: THREE.Vector3 | null, now: number) {
+  const t = (now - shield.startedAt) / SHIELD_DURATION_MS;
+  if (!selfPos || t < 0 || t >= 1) {
+    shield.mesh.visible = false;
+    return;
+  }
+  const eased = 1 - (1 - t) * (1 - t);
+  const grow = prefersReducedMotion() ? 0.6 : 0.4 + 0.8 * eased;
+  shield.mesh.visible = true;
+  shield.mesh.position.copy(selfPos);
+  shield.mesh.scale.setScalar(SELF_NODE_RADIUS * (1.4 + grow));
+  (shield.mesh.material as THREE.MeshBasicMaterial).opacity = 0.45 * (1 - t);
+}
 
 interface UseVisualizer3DSceneArgs {
   containerRef: RefObject<HTMLDivElement | null>;
@@ -41,6 +75,7 @@ export function useVisualizer3DScene({
   const dashedLinkLineRef = useRef<THREE.LineSegments | null>(null);
   const highlightLineRef = useRef<THREE.LineSegments | null>(null);
   const particlePointsRef = useRef<THREE.Points | null>(null);
+  const shieldRef = useRef<ShieldState | null>(null);
   const particleTextureRef = useRef<THREE.Texture | null>(null);
   const linkPositionBufferRef = useRef<Float32Array>(new Float32Array(0));
   const dashedLinkPositionBufferRef = useRef<Float32Array>(new Float32Array(0));
@@ -174,6 +209,23 @@ export function useVisualizer3DScene({
     scene.add(particlePoints);
     particlePointsRef.current = particlePoints;
 
+    // Filter shield: a translucent sphere around the self node that flashes when
+    // a packet hidden by RemoteTerm's channel filters arrives (see updateShield).
+    const shieldMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 32, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      })
+    );
+    shieldMesh.visible = false;
+    scene.add(shieldMesh);
+    shieldRef.current = { mesh: shieldMesh, startedAt: -Infinity };
+
     const rect = container.getBoundingClientRect();
     renderer.setSize(rect.width, rect.height);
     cssRenderer.setSize(rect.width, rect.height);
@@ -236,6 +288,12 @@ export function useVisualizer3DScene({
         particlePointsRef.current.geometry.dispose();
         (particlePointsRef.current.material as THREE.Material).dispose();
         particlePointsRef.current = null;
+      }
+      if (shieldRef.current) {
+        scene.remove(shieldRef.current.mesh);
+        shieldRef.current.mesh.geometry.dispose();
+        (shieldRef.current.mesh.material as THREE.Material).dispose();
+        shieldRef.current = null;
       }
       particleTexture.dispose();
       particleTextureRef.current = null;
@@ -561,14 +619,41 @@ export function useVisualizer3DScene({
       }
 
       let writeIdx = 0;
+      const bounces: Particle[] = [];
       for (let readIdx = 0; readIdx < particles.length; readIdx++) {
         const particle = particles[readIdx];
         particle.progress += particle.speed;
-        if (particle.progress <= 1) {
+        const end = particle.bounce ? BOUNCE_DISTANCE : 1;
+        if (particle.progress <= end) {
           particles[writeIdx++] = particle;
+        } else if (particle.filteredReason && !particle.bounce) {
+          // Hit the filter shield: flash it and send the packet back a little way.
+          const reasonColor = filterReasonColor(particle.filteredReason);
+          const shield = shieldRef.current;
+          if (shield) {
+            (shield.mesh.material as THREE.MeshBasicMaterial).color.set(reasonColor);
+            shield.startedAt = performance.now();
+          }
+          bounces.push({
+            ...particle,
+            fromNodeId: particle.toNodeId,
+            toNodeId: particle.fromNodeId,
+            progress: 0,
+            color: reasonColor,
+            bounce: true,
+          });
         }
       }
       particles.length = writeIdx;
+      particles.push(...bounces);
+
+      if (shieldRef.current) {
+        const selfNode = nodes.get('self');
+        const selfPos = selfNode
+          ? new THREE.Vector3(selfNode.x ?? 0, selfNode.y ?? 0, selfNode.z ?? 0)
+          : null;
+        updateShield(shieldRef.current, selfPos, performance.now());
+      }
 
       const particlePoints = particlePointsRef.current;
       if (particlePoints) {

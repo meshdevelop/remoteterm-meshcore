@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useMemo } from 'react';
 import { VList, type VListHandle } from 'virtua';
 import type { Channel, RawPacket } from '../types';
+import { filterReasonColor, filterReasonLabel } from '../utils/filterReasons';
 import { getRawPacketObservationKey } from '../utils/rawPacketIdentity';
 import { createDecoderOptions, decodePacketSummary } from '../utils/rawPacketInspector';
 import { cn } from '@/lib/utils';
@@ -119,6 +120,17 @@ function PacketCard({
         >
           {decoded.summary}
         </span>
+
+        {/* Hidden by RemoteTerm's channel filters (live packets only) */}
+        {packet.filtered_reason && (
+          <span
+            className="text-[0.625rem] uppercase tracking-wider px-1.5 py-0.5 rounded bg-muted shrink-0"
+            style={{ color: filterReasonColor(packet.filtered_reason) }}
+            title="This channel message was hidden by RemoteTerm's spam filters"
+          >
+            Hidden: {filterReasonLabel(packet.filtered_reason)}
+          </span>
+        )}
 
         {/* Time */}
         <span className="text-muted-foreground ml-auto shrink-0 text-xs tabular-nums">

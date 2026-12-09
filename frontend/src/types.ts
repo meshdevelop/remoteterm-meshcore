@@ -169,6 +169,16 @@ export interface Contact {
   flood_scope_override?: string | null;
 }
 
+/** A repeater location imported from the MeshCore map (not a contact). */
+export interface MapRepeaterLocation {
+  public_key: string;
+  name: string | null;
+  type: number;
+  lat: number;
+  lon: number;
+  updated_at: number | null;
+}
+
 export interface ContactRoute {
   path: string;
   path_len: number;
@@ -248,6 +258,22 @@ export interface Channel {
   last_read_at: number | null;
   favorite: boolean;
   muted: boolean;
+  /** Per-channel spam filters: geofence on/off; others null = global default, 0/false = off */
+  filter_geofence?: boolean;
+  filter_replay_hours?: number | null;
+  filter_age_minutes?: number | null;
+  filter_malformed?: boolean | null;
+  filter_one_byte?: boolean | null;
+  filter_repeated_hop?: boolean | null;
+}
+
+export interface ChannelFilters {
+  geofence: boolean;
+  replay_hours: number | null;
+  age_minutes: number | null;
+  malformed: boolean | null;
+  one_byte: boolean | null;
+  repeated_hop: boolean | null;
 }
 
 export interface ChannelMessageCounts {
@@ -290,6 +316,17 @@ export interface ChannelDetail {
   unique_sender_count: number;
   top_senders_24h: ChannelTopSender[];
   path_hash_width_24h: PathHashWidthStats;
+  /** Messages hidden by the replay filter or the geofence, counted once each */
+  filtered_counts?: ChannelFilteredCounts;
+}
+
+export interface ChannelFilteredCounts {
+  replay: ChannelMessageCounts;
+  geofence: ChannelMessageCounts;
+  age?: ChannelMessageCounts;
+  malformed?: ChannelMessageCounts;
+  one_byte?: ChannelMessageCounts;
+  repeated_hop?: ChannelMessageCounts;
 }
 
 /** A single path that a message took to reach us */
@@ -339,6 +376,70 @@ export interface MessagesAroundResponse {
   has_newer: boolean;
 }
 
+/** One basic filter applied to a stored channel message (GET /messages/{id}/filter-explain). */
+export interface FilterExplainCheck {
+  reason: string;
+  label: string;
+  enabled: boolean;
+  hit: boolean;
+  detail: string;
+}
+
+export interface FilterExplainCandidate {
+  name: string;
+  lat: number;
+  lon: number;
+  distance_km: number;
+  inside: boolean;
+}
+
+export interface FilterExplainHop {
+  index: number;
+  hop: string;
+  candidates: FilterExplainCandidate[];
+  /** first = repeated hash, counts once (inside only); later = ignored */
+  repeated: 'first' | 'later' | null;
+  vote: 'in' | 'out' | null;
+}
+
+export interface FilterExplainRoute {
+  received_at: number;
+  hop_count: number;
+  hash_bytes: number;
+  deciding: boolean;
+  hops: FilterExplainHop[];
+  inside_votes: number;
+  votes: number;
+  verdict: 'drop' | 'keep' | 'unplaced' | 'not_judged';
+  note: string;
+}
+
+export interface FilterExplanation {
+  message_id: number;
+  channel_name: string;
+  text: string;
+  received_at: number;
+  summary: string;
+  basic: FilterExplainCheck[];
+  replay: { window_hours: number; earlier_message_id: number | null };
+  geofence: {
+    active: boolean;
+    on_for_channel: boolean;
+    lat: number | null;
+    lon: number | null;
+    radius_km: number;
+    map_import: boolean;
+  };
+  exemptions: {
+    radio_name: string;
+    mentioned: boolean;
+    reply_window_minutes: number;
+    minutes_since_own_post: number | null;
+    within_reply_window: boolean;
+  };
+  routes: FilterExplainRoute[];
+}
+
 export interface ResendChannelMessageResponse {
   status: string;
   message_id: number;
@@ -379,6 +480,11 @@ export interface RawPacket {
   transport_code?: number | null;
   /** Resolved region name for the transport code, if it matched a known region. */
   region?: string | null;
+  /**
+   * Set when RemoteTerm's channel filters hid the decrypted message (malformed,
+   * one_byte, repeated_hop, age, replay, geofence). Live broadcasts only.
+   */
+  filtered_reason?: string | null;
 }
 
 export interface RawPacketHistoryPage {
@@ -400,6 +506,7 @@ export interface AppSettings {
   tracked_telemetry_repeaters: string[];
   tracked_telemetry_contacts: string[];
   auto_resend_channel: boolean;
+  auto_resend_ignore_repeaters: string[];
   telemetry_interval_hours: number;
   telemetry_routed_hourly: boolean;
   ollama_enabled: boolean;
@@ -410,6 +517,20 @@ export interface AppSettings {
   reach_analyzer: boolean;
   reach_corescope_url: string;
   send_gap_seconds: number;
+  replay_filter_hours: number;
+  geofence_lat: number | null;
+  geofence_lon: number | null;
+  geofence_radius_km: number;
+  geofence_channels: string[];
+  geofence_reply_window_minutes: number;
+  message_age_limit_minutes: number;
+  malformed_filter: boolean;
+  one_byte_filter: boolean;
+  repeated_hop_filter: boolean;
+  map_import_enabled: boolean;
+  map_import_radius_km: number;
+  map_import_last_at: number | null;
+  map_import_count: number;
 }
 
 export interface AppSettingsUpdate {
@@ -417,6 +538,7 @@ export interface AppSettingsUpdate {
   auto_decrypt_dm_on_advert?: boolean;
   advert_interval?: number;
   auto_resend_channel?: boolean;
+  auto_resend_ignore_repeaters?: string[];
   flood_scope?: string;
   known_regions?: string[];
   blocked_keys?: string[];
@@ -432,6 +554,18 @@ export interface AppSettingsUpdate {
   reach_analyzer?: boolean;
   reach_corescope_url?: string;
   send_gap_seconds?: number;
+  replay_filter_hours?: number;
+  geofence_lat?: number;
+  geofence_lon?: number;
+  geofence_radius_km?: number;
+  geofence_channels?: string[];
+  geofence_reply_window_minutes?: number;
+  message_age_limit_minutes?: number;
+  malformed_filter?: boolean;
+  one_byte_filter?: boolean;
+  repeated_hop_filter?: boolean;
+  map_import_enabled?: boolean;
+  map_import_radius_km?: number;
 }
 
 export interface PacketReach {

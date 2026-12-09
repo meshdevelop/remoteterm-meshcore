@@ -34,6 +34,7 @@ app/
 ├── repository/          # Data access layer (contacts, channels, messages, raw_packets, settings, fanout, push_subscriptions, telemetry_history)
 ├── services/            # Shared orchestration/domain services
 │   ├── messages.py              # Shared message creation, dedup, ACK application
+│   ├── filter_explain.py        # Read-only re-run of the channel spam filters on a stored message (API + scripts/explain_geofence.py)
 │   ├── message_send.py          # Direct send, channel send, resend workflows
 │   ├── dm_ingest.py             # Shared direct-message ingest / dedup seam for packet + fallback paths
 │   ├── dm_ack_apply.py          # Shared DM ACK application over pending/buffered ACK state
@@ -215,6 +216,8 @@ Both traffic buckets come from one 24h raw-packet scan (`_packet_shape_24h`) sha
 - The telemetry collection loop in `radio_sync.py` is unified: it iterates over both `tracked_telemetry_repeaters` and `tracked_telemetry_contacts`, dispatching to `_collect_repeater_telemetry` (type 2) or `_collect_contact_telemetry` (others). The daily check ceiling uses the combined count.
 - The 60-second radio stats sampling loop in `radio_stats.py` dispatches an enriched health snapshot (radio identity + full stats) to all fanout modules after each sample.
 - Community MQTT publishes raw packets only, but its derived `path` field for direct packets is emitted as comma-separated hop identifiers, not flat path bytes.
+- The Home Assistant MQTT module (`fanout/mqtt_ha.py`) can also expose `tracked_channels` (32-hex keys): per channel an HA device with message counts, replay/geofence-hidden counts and their sum `hidden_*` (totals with `state_class: total_increasing`, plus last-hour values) on `{prefix}/ch_<key12>/stats`, published at most once a minute from the health tick.
+- HA entities survive restarts and settings reloads: `MqttHaModule.stop()` only marks them unavailable (retained `offline` on `{prefix}/remoteterm_<config id>/availability`, also set as the MQTT last will; `online` on connect; every discovery config carries `availability_topic`). Entities are removed only by `retire()`, which `FanoutManager.remove_config` calls when an integration is deleted or disabled (not on reload, timeout restart or shutdown). Published discovery topics are remembered per config id across instances, so a reload still clears configs it no longer generates.
 - See `app/fanout/AGENTS_fanout.md` for full architecture details and event payload shapes.
 
 ### Web Push notifications
@@ -283,17 +286,19 @@ Web Push is a standalone subsystem in `app/push/`, separate from the fanout modu
 
 ### Channels
 - `GET /channels`
-- `GET /channels/{key}/detail`
+- `GET /channels/{key}/detail` — includes `filtered_counts` (replay / geofence / age / malformed / one_byte / repeated_hop: messages hidden by those filters, one row per distinct message in `channel_filtered_messages`)
 - `POST /channels`
 - `POST /channels/bulk-hashtag`
 - `DELETE /channels/{key}`
 - `POST /channels/{key}/flood-scope-override`
 - `POST /channels/{key}/path-hash-mode-override`
+- `POST /channels/{key}/filters` — per-channel spam filters: `geofence` (bool), `replay_hours`, `age_minutes` (null = global default, 0 = off, N = custom), `malformed`, `one_byte`, `repeated_hop` (null = global, false/true)
 - `POST /channels/{key}/mark-read`
 
 ### Messages
 - `GET /messages` — list with filters; supports `q` (full-text search), `mentions=true` (incoming messages containing `@[radio name]`, for the Mentions pane), `after`/`after_id` (forward cursor, ascending; either works alone: `after_id` alone is a plain id cursor)
 - `GET /messages/around/{message_id}` — context messages around a target (for jump-to-message navigation)
+- `GET /messages/{message_id}/filter-explain` — how the channel spam filters judge a stored channel message, re-run with the current settings and repeater locations (summary, basic filter checks, replay, exemptions, per-route geofence hops/votes); read-only, 404 for unknown or non-channel messages. Basic filter rules live in `basic_filter_checks` (`services/channel_filters.py`), shared with ingest.
 - `POST /messages/direct`
 - `POST /messages/channel`
   - Both return 422 for text the firmware would refuse or truncate: over 156 UTF-8 bytes for DMs, or 156 minus `len(radio name) + 2` for channels (`max_text_bytes` in `services/message_send.py`, matching the frontend composer).
@@ -323,6 +328,8 @@ Web Push is a standalone subsystem in `app/push/`, separate from the fanout modu
 - `POST /settings/tracked-telemetry-contacts/toggle` — toggle tracked LPP telemetry for any contact (max 8)
 - `GET /settings/tracked-telemetry-contacts/schedule` — contact telemetry scheduling (shared ceiling with repeaters)
 - `POST /settings/muted-channels/toggle`
+- `POST /settings/map-import` — fetch repeater locations from the MeshCore map now (400 without a geofence centre, 502 when the map API fails)
+- `GET /settings/map-import/locations` — imported map repeater locations (empty while the import is off); the frontend route map merges them into hop resolution (`mergeImportedRepeaterLocations`)
 
 ### Fanout
 - `GET /fanout` — list all fanout configs
@@ -354,7 +361,7 @@ Web Push is a standalone subsystem in `app/push/`, separate from the fanout modu
 - `contact_resolved` — prefix contact reconciled to a full contact row (payload: `{ previous_public_key, contact }`)
 - `message` — new message (channel or DM, from packet processor or send endpoints)
 - `message_acked` — ACK/echo update for existing message (ack count + paths)
-- `raw_packet` — every incoming RF packet (for real-time packet feed UI)
+- `raw_packet` — every incoming RF packet (for real-time packet feed UI). `filtered_reason` (malformed / one_byte / repeated_hop / age / replay / geofence) is set when a channel filter hid the decrypted message: `services/messages.py` notes it in the `channel_filter_reason` ContextVar at each drop, and `_process_group_text` resets it before storing and reads it after. Live broadcasts only; not stored.
 - `contact_deleted` — contact removed from database (payload: `{ public_key }`)
 - `channel` — single channel upsert/update (payload: full `Channel`)
 - `channel_deleted` — channel removed from database (payload: `{ key }`)
@@ -370,6 +377,7 @@ Main tables:
 - `contacts` (includes `first_seen` for contact age tracking and `direct_path_hash_mode` / `route_override_*` for DM routing)
 - `channels`
   Includes optional `flood_scope_override` for channel-specific regional sends and optional `path_hash_mode_override` for per-channel path hop width.
+  Also per-channel spam filter overrides (`filter_geofence`, `filter_replay_hours`, `filter_age_minutes`, `filter_malformed`), resolved against the global settings in `services/channel_filters.py`.
 - `messages` (includes `sender_name`, `sender_key` for per-contact channel message attribution)
 - `raw_packets`
 - `contact_advert_paths` (recent unique advertisement paths per contact, keyed by contact + path bytes + hop count)
@@ -402,8 +410,15 @@ Repository writes should prefer typed models such as `ContactUpsert` over ad hoc
 - `blocked_keys`, `blocked_names`, `discovery_blocked_types`
 - `tracked_telemetry_repeaters`, `tracked_telemetry_contacts`
 - `auto_resend_channel`
+- `auto_resend_ignore_repeaters` (repeater key prefixes whose echoes don't count as heard for auto-resend; an echo counts if any hop in its path is not on the list)
 - `telemetry_interval_hours`
 - `send_gap_seconds`
+- `replay_filter_hours` (0 = off; incoming channel messages with the same channel + text as one received within N hours, differing in sender timestamp or exact text, are not stored; their raw packet is linked to the original. Text is compared with `normalize_replay_text` (`repository/messages.py`): invisible format characters, runs of whitespace, leading/trailing whitespace and whitespace before a colon are ignored, because spammers pad replays, e.g. `WKP A    : Kliko    `; an exact text + timestamp match is still an echo)
+- `geofence_lat`, `geofence_lon`, `geofence_radius_km` (0 = off), `geofence_channels` (legacy; migration 076 moved it to `channels.filter_geofence`, which now decides where the geofence applies), `geofence_reply_window_minutes` (see `services/geofence.py`: an incoming channel message on a listed channel is not stored when a majority of the first three placed hops lie inside the circle (a hop is placed when all its located candidates are inside, or all outside; an ambiguous hop is resolved to the candidate nearest the closest hop with a single location, within 80 km and at least 2x nearer than the others; failing that, hop 1 votes inside if any candidate is inside, other ambiguous and unlocated hops don't vote; a tie keeps the message; exception: a 3-byte hop 1 that matches exactly one located repeater decides on its own; a hash that occurs more than once in the path (a forged prefix) counts only at its first occurrence and only with its inside candidates, and never decides alone as hop 1); `@[radio name]` mentions, messages within the reply window after our own post on that channel, and echoes of an already-stored message always pass; the raw packet stays undecrypted)
+- `one_byte_filter` (off): hide channel messages whose path uses 1-byte hop hashes (checked with the malformed filter; counted as `one_byte`; per-channel `channels.filter_one_byte`)
+- `repeated_hop_filter` (off): hide channel messages whose route (2+ byte hashes) contains the same hop hash twice (`repeated_hop_hashes` in `path_utils.py`; a repeater forwards a packet only once, so this marks a forged start or a replay that kept its original route); checked with the malformed filter, counted as `repeated_hop`, per-channel `channels.filter_repeated_hop` (migration 078)
+- `message_age_limit_minutes` (0 = off) and `malformed_filter` (see `drop_by_basic_filters` in `services/messages.py`: checked first, on both channel ingest paths; the sender timestamp is compared with `received_at`, so historical decryption judges by the original receive time; malformed = zero timestamp, more than a week off, or no text; invalid UTF-8 is already rejected by the decoder). Hidden messages are counted as `age` / `malformed` in `channel_filtered_messages`.
+- `map_import_enabled`, `map_import_radius_km`, `map_import_last_at`, `map_import_count` (see `services/map_import.py`: once a day, and on `POST /settings/map-import`, repeaters/room servers within the radius of the geofence centre and on our radio frequency are fetched from `map.meshcore.io/api/v1/nodes` into `map_repeater_locations`; that table only fills in hop locations for the geofence, never contacts, and heard-advert locations win)
 - `reach_analyzer`, `reach_corescope_url` (opt-in Check Reach: `GET /api/packets/{id}/reach` sends only the packet hash to MeshCore Analyzer and/or a CoreScope instance; `app/services/reach.py`)
 
 Note: MQTT, community MQTT, and bot configs were migrated to the `fanout_configs` table (migrations 36-38).

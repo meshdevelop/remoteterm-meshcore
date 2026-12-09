@@ -5,11 +5,13 @@ from typing import Any
 
 from app.database import db
 from app.models import (
+    CONTACT_TYPE_REPEATER,
     Contact,
     ContactAdvertPath,
     ContactAdvertPathSummary,
     ContactNameHistory,
     ContactUpsert,
+    MapRepeaterLocation,
 )
 from app.path_utils import first_hop_hex, normalize_contact_route, normalize_route_override
 
@@ -256,6 +258,35 @@ class ContactRepository:
         for p in normalized:
             if len(prefix_to_rows[p]) == 1:
                 result[p] = ContactRepository._row_to_contact(prefix_to_rows[p][0])
+        return result
+
+    @staticmethod
+    async def get_located_repeaters_by_prefixes(prefixes: list[str]) -> dict[str, list[Contact]]:
+        """Map each key prefix to every repeater it matches that has a location.
+
+        Unlike ``resolve_prefixes`` this keeps ambiguous matches, so callers can
+        decide what to do when a short hop hash fits several repeaters. Repeaters
+        without coordinates (NULL or the 0,0 "unset" sentinel) are left out.
+        """
+        normalized = list(dict.fromkeys(p.lower() for p in prefixes if p))
+        if not normalized:
+            return {}
+        conditions = " OR ".join(["public_key LIKE ?"] * len(normalized))
+        params: list[Any] = [CONTACT_TYPE_REPEATER, *(f"{p}%" for p in normalized)]
+        async with db.readonly() as conn:
+            async with conn.execute(
+                "SELECT * FROM contacts WHERE type = ? "
+                "AND lat IS NOT NULL AND lon IS NOT NULL AND NOT (lat = 0 AND lon = 0) "
+                f"AND ({conditions})",
+                params,
+            ) as cursor:
+                rows = await cursor.fetchall()
+        result: dict[str, list[Contact]] = {p: [] for p in normalized}
+        for row in rows:
+            contact = ContactRepository._row_to_contact(row)
+            for p in normalized:
+                if contact.public_key.startswith(p):
+                    result[p].append(contact)
         return result
 
     @staticmethod
@@ -862,3 +893,77 @@ class ContactNameHistoryRepository:
             )
             for row in rows
         ]
+
+
+class MapRepeaterLocationRepository:
+    """Repeater locations imported from the MeshCore map (map.meshcore.io).
+
+    Only used to place path hops; never treated as contacts.
+    """
+
+    @staticmethod
+    async def replace_all(
+        rows: list[tuple[str, str | None, int, float, float, int | None]],
+    ) -> None:
+        """Replace the whole table with (public_key, name, type, lat, lon, updated_at) rows."""
+        async with db.tx() as conn:
+            await conn.execute("DELETE FROM map_repeater_locations")
+            await conn.executemany(
+                "INSERT OR REPLACE INTO map_repeater_locations "
+                "(public_key, name, type, lat, lon, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+
+    @staticmethod
+    async def get_all() -> list[MapRepeaterLocation]:
+        async with db.readonly() as conn:
+            async with conn.execute(
+                "SELECT public_key, name, type, lat, lon, updated_at FROM map_repeater_locations"
+            ) as cursor:
+                rows = await cursor.fetchall()
+        return [
+            MapRepeaterLocation(
+                public_key=row["public_key"],
+                name=row["name"],
+                type=row["type"],
+                lat=row["lat"],
+                lon=row["lon"],
+                updated_at=row["updated_at"],
+            )
+            for row in rows
+        ]
+
+    @staticmethod
+    async def count() -> int:
+        async with db.readonly() as conn:
+            async with conn.execute("SELECT COUNT(*) FROM map_repeater_locations") as cursor:
+                row = await cursor.fetchone()
+        return int(row[0]) if row else 0
+
+    @staticmethod
+    async def get_by_prefixes(prefixes: list[str]) -> dict[str, list[Contact]]:
+        """Map each key prefix to the imported repeaters it matches, as Contact objects."""
+        normalized = list(dict.fromkeys(p.lower() for p in prefixes if p))
+        if not normalized:
+            return {}
+        conditions = " OR ".join(["public_key LIKE ?"] * len(normalized))
+        async with db.readonly() as conn:
+            async with conn.execute(
+                "SELECT public_key, name, type, lat, lon FROM map_repeater_locations "
+                f"WHERE {conditions}",
+                [f"{p}%" for p in normalized],
+            ) as cursor:
+                rows = await cursor.fetchall()
+        result: dict[str, list[Contact]] = {p: [] for p in normalized}
+        for row in rows:
+            contact = Contact(
+                public_key=row["public_key"],
+                name=row["name"],
+                type=row["type"],
+                lat=row["lat"],
+                lon=row["lon"],
+            )
+            for p in normalized:
+                if contact.public_key.startswith(p):
+                    result[p].append(contact)
+        return result

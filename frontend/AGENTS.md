@@ -83,6 +83,7 @@ frontend/src/
 │   ├── conversationState.ts    # State keys, in-memory + localStorage helpers
 │   ├── messageParser.ts        # Message text → rendered segments
 │   ├── pathUtils.ts            # Distance/validation helpers for paths + map
+│   ├── filterReasons.ts        # Channel-filter reasons (raw_packet filtered_reason): colour + label for the packet feed badge and the visualizer shield
 │   ├── pubkey.ts               # getContactDisplayName (12-char prefix fallback)
 │   ├── contactAvatar.ts        # Avatar color derivation from public key
 │   ├── rawPacketIdentity.ts    # observation_id vs id dedup helpers
@@ -129,7 +130,8 @@ frontend/src/
 │   ├── TracePane.tsx           # Multi-hop route trace builder/results view
 │   ├── VisualizerView.tsx
 │   ├── PacketVisualizer3D.tsx
-│   ├── PathModal.tsx
+│   ├── PathModal.tsx           # Route dialog; shows the message id (click to copy) and, for incoming channel messages, "Why was this kept?"
+│   ├── FilterExplainPanel.tsx  # Renders GET /messages/{id}/filter-explain inside PathModal
 │   ├── PathRouteMap.tsx
 │   ├── CrackerPanel.tsx
 │   ├── BotCodeEditor.tsx
@@ -397,6 +399,8 @@ Distance/validation helpers used by path + map UI.
 - `blocked_keys`, `blocked_names`, `discovery_blocked_types`
 - `tracked_telemetry_repeaters`, `tracked_telemetry_contacts`
 - `auto_resend_channel`
+- `auto_resend_ignore_repeaters`
+- `replay_filter_hours`
 - `telemetry_interval_hours`
 - `send_gap_seconds`
 

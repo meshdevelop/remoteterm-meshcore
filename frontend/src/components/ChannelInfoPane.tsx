@@ -8,7 +8,13 @@ import { useEntranceSettled } from '../hooks/useEntranceSettled';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './ui/sheet';
 import { DetailPaneSkeleton } from './LoadingSkeletons';
 import { toast } from './ui/sonner';
-import type { Channel, ChannelDetail, PathHashWidthStats } from '../types';
+import type {
+  Channel,
+  ChannelDetail,
+  ChannelFilteredCounts,
+  ChannelMessageCounts,
+  PathHashWidthStats,
+} from '../types';
 
 interface ChannelInfoPaneProps {
   channelKey: string | null;
@@ -141,7 +147,7 @@ export function ChannelInfoPane({
             </div>
 
             {/* Message Activity */}
-            {detail && detail.message_counts.all_time > 0 && (
+            {detail && (detail.message_counts.all_time > 0 || filteredTotal(detail) > 0) && (
               <div className="px-5 py-3 border-b border-border">
                 <SectionLabel>Message Activity</SectionLabel>
                 <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
@@ -170,6 +176,9 @@ export function ChannelInfoPane({
                     value={detail.unique_sender_count.toLocaleString()}
                   />
                 </div>
+                {detail.filtered_counts && filteredTotal(detail) > 0 && (
+                  <FilteredCountsTable counts={detail.filtered_counts} />
+                )}
               </div>
             )}
 
@@ -217,6 +226,61 @@ export function ChannelInfoPane({
         )}
       </SheetContent>
     </Sheet>
+  );
+}
+
+function filteredTotal(detail: ChannelDetail): number {
+  const counts = detail.filtered_counts;
+  if (!counts) return 0;
+  return [
+    counts.replay,
+    counts.geofence,
+    counts.age,
+    counts.malformed,
+    counts.one_byte,
+    counts.repeated_hop,
+  ].reduce((sum, c) => sum + (c?.all_time ?? 0), 0);
+}
+
+function FilteredCountsTable({ counts }: { counts: ChannelFilteredCounts }) {
+  const rows: { label: string; c: ChannelMessageCounts }[] = [
+    { label: 'Replayed', c: counts.replay },
+    { label: 'Geofenced', c: counts.geofence },
+  ];
+  // Age and malformed are optional filters: only show their rows once they caught something.
+  if (counts.age && counts.age.all_time > 0) rows.push({ label: 'Too old/new', c: counts.age });
+  if (counts.malformed && counts.malformed.all_time > 0)
+    rows.push({ label: 'Malformed', c: counts.malformed });
+  if (counts.one_byte && counts.one_byte.all_time > 0)
+    rows.push({ label: '1-byte path', c: counts.one_byte });
+  if (counts.repeated_hop && counts.repeated_hop.all_time > 0)
+    rows.push({ label: 'Repeated hop', c: counts.repeated_hop });
+  return (
+    <div className="mt-2.5">
+      <span className="text-muted-foreground text-xs">Hidden by filters</span>
+      <table className="w-full text-sm mt-0.5 tabular-nums" aria-label="Hidden by filters">
+        <thead>
+          <tr className="text-xs text-muted-foreground">
+            <th className="text-left font-normal" />
+            <th className="text-right font-normal">1h</th>
+            <th className="text-right font-normal">24h</th>
+            <th className="text-right font-normal">7d</th>
+            <th className="text-right font-normal">All</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ label, c }) => (
+            <tr key={label} className="font-medium">
+              <td className="text-left">{label}</td>
+              <td className="text-right">{c.last_1h.toLocaleString()}</td>
+              <td className="text-right">{c.last_24h.toLocaleString()}</td>
+              <td className="text-right">{c.last_7d.toLocaleString()}</td>
+              <td className="text-right">{c.all_time.toLocaleString()}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

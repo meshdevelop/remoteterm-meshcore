@@ -112,6 +112,21 @@ beforeEach(() => {
     tracked_telemetry_repeaters: [],
     tracked_telemetry_contacts: [],
     auto_resend_channel: false,
+    auto_resend_ignore_repeaters: [],
+    replay_filter_hours: 0,
+    geofence_lat: null,
+    geofence_lon: null,
+    geofence_radius_km: 0,
+    geofence_channels: [],
+    geofence_reply_window_minutes: 10,
+    message_age_limit_minutes: 0,
+    malformed_filter: false,
+    one_byte_filter: false,
+    repeated_hop_filter: false,
+    map_import_enabled: false,
+    map_import_radius_km: 300,
+    map_import_last_at: null,
+    map_import_count: 0,
     telemetry_interval_hours: 8,
     telemetry_routed_hourly: false,
     ollama_enabled: false,
@@ -1303,6 +1318,21 @@ describe('SettingsFanoutSection', () => {
       tracked_telemetry_repeaters: ['cc'.repeat(32)],
       tracked_telemetry_contacts: [],
       auto_resend_channel: false,
+      auto_resend_ignore_repeaters: [],
+      replay_filter_hours: 0,
+      geofence_lat: null,
+      geofence_lon: null,
+      geofence_radius_km: 0,
+      geofence_channels: [],
+      geofence_reply_window_minutes: 10,
+      message_age_limit_minutes: 0,
+      malformed_filter: false,
+      one_byte_filter: false,
+      repeated_hop_filter: false,
+      map_import_enabled: false,
+      map_import_radius_km: 300,
+      map_import_last_at: null,
+      map_import_count: 0,
       telemetry_interval_hours: 8,
       telemetry_routed_hourly: false,
       ollama_enabled: false,
@@ -1335,6 +1365,30 @@ describe('SettingsFanoutSection', () => {
     expect(screen.getByText('meshcore/aaaaaaaaaaaa/events/message')).toBeInTheDocument();
     expect(screen.getByText('meshcore/bbbbbbbbbbbb/gps')).toBeInTheDocument();
     expect(screen.getByText('meshcore/cccccccccccc/telemetry')).toBeInTheDocument();
+  });
+
+  it('adds channel counters to the Home Assistant topic summary', async () => {
+    mockedApi.getChannels.mockResolvedValue([
+      {
+        key: 'C14F7B1E0416E4FA74F5F7B81A707B50',
+        name: '#nederland',
+        is_hashtag: true,
+        on_radio: false,
+        last_read_at: null,
+        favorite: false,
+        muted: false,
+      },
+    ]);
+
+    renderSection();
+    await openCreateIntegrationDialog();
+    selectCreateIntegration('Home Assistant MQTT Discovery');
+    confirmCreateIntegration();
+
+    fireEvent.click(await screen.findByLabelText('Channel counters for #nederland'));
+
+    expect(await screen.findByText('meshcore/ch_c14f7b1e0416/stats')).toBeInTheDocument();
+    expect(screen.getByText('Channel counters')).toBeInTheDocument();
   });
 
   it('LetsMesh (US) preset pre-fills the expected broker defaults', async () => {

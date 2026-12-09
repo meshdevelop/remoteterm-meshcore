@@ -7,15 +7,23 @@ from pydantic import BaseModel, Field
 
 from app.models import (
     CONTACT_TYPE_REPEATER,
+    MAX_GEOFENCE_RADIUS_KM,
+    MAX_GEOFENCE_REPLY_WINDOW_MINUTES,
+    MAX_MAP_IMPORT_RADIUS_KM,
+    MAX_MESSAGE_AGE_LIMIT_MINUTES,
+    MAX_REPLAY_FILTER_HOURS,
     MAX_SEND_GAP_SECONDS,
     AppSettings,
+    MapRepeaterLocation,
     TelemetryHistoryEntry,
 )
+from app.path_utils import normalize_repeater_prefixes
 from app.region_scope import normalize_region_scope
 from app.repository import (
     AppSettingsRepository,
     ChannelRepository,
     ContactRepository,
+    MapRepeaterLocationRepository,
     RepeaterTelemetryRepository,
 )
 from app.services.ollama_summary import OllamaConfigError, normalize_ollama_base_url
@@ -84,6 +92,13 @@ class AppSettingsUpdate(BaseModel):
         default=None,
         description="Auto-resend channel messages once if no echo heard within 2 seconds",
     )
+    auto_resend_ignore_repeaters: list[str] | None = Field(
+        default=None,
+        description=(
+            "Repeater public-key prefixes (hex, 1-32 bytes) whose echoes don't count "
+            "as heard for auto-resend"
+        ),
+    )
     telemetry_interval_hours: int | None = Field(
         default=None,
         description=(
@@ -126,6 +141,71 @@ class AppSettingsUpdate(BaseModel):
         ge=0,
         le=MAX_SEND_GAP_SECONDS,
         description="Longest wait between outgoing sends when no echo is heard (0 = no wait)",
+    )
+    replay_filter_hours: int | None = Field(
+        default=None,
+        ge=0,
+        le=MAX_REPLAY_FILTER_HOURS,
+        description=(
+            "Hide channel messages whose text repeats one from the last N hours "
+            "with a different timestamp (0 = off)"
+        ),
+    )
+    geofence_lat: float | None = Field(
+        default=None, ge=-90, le=90, description="Latitude of the geofence centre"
+    )
+    geofence_lon: float | None = Field(
+        default=None, ge=-180, le=180, description="Longitude of the geofence centre"
+    )
+    geofence_radius_km: float | None = Field(
+        default=None,
+        ge=0,
+        le=MAX_GEOFENCE_RADIUS_KM,
+        description=(
+            "Drop channel messages whose first located repeater is within this many km "
+            "of the geofence centre (0 = off)"
+        ),
+    )
+    geofence_channels: list[str] | None = Field(
+        default=None,
+        description="Channels the geofence applies to, by name or 32-hex channel key",
+    )
+    geofence_reply_window_minutes: int | None = Field(
+        default=None,
+        ge=0,
+        le=MAX_GEOFENCE_REPLY_WINDOW_MINUTES,
+        description=(
+            "Let geofenced messages through for this many minutes after our own "
+            "message on that channel (0 = off)"
+        ),
+    )
+    message_age_limit_minutes: int | None = Field(
+        default=None,
+        ge=0,
+        le=MAX_MESSAGE_AGE_LIMIT_MINUTES,
+        description="Hide channel messages stamped more than this many minutes off (0 = off)",
+    )
+    malformed_filter: bool | None = Field(
+        default=None,
+        description="Hide channel messages with a bad timestamp or no text",
+    )
+    one_byte_filter: bool | None = Field(
+        default=None,
+        description="Hide channel messages whose path uses 1-byte hop hashes",
+    )
+    repeated_hop_filter: bool | None = Field(
+        default=None,
+        description="Hide channel messages whose route contains the same hop hash twice",
+    )
+    map_import_enabled: bool | None = Field(
+        default=None,
+        description="Import repeater locations from the MeshCore map once a day",
+    )
+    map_import_radius_km: float | None = Field(
+        default=None,
+        gt=0,
+        le=MAX_MAP_IMPORT_RADIUS_KM,
+        description="Only import map repeaters within this many km of the geofence centre",
     )
 
 
@@ -290,6 +370,13 @@ async def update_settings(update: AppSettingsUpdate) -> AppSettings:
     # Auto-resend channel
     if update.auto_resend_channel is not None:
         kwargs["auto_resend_channel"] = update.auto_resend_channel
+    if update.auto_resend_ignore_repeaters is not None:
+        try:
+            cleaned_prefixes = normalize_repeater_prefixes(update.auto_resend_ignore_repeaters)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.info("Updating auto_resend_ignore_repeaters to %s", cleaned_prefixes)
+        kwargs["auto_resend_ignore_repeaters"] = cleaned_prefixes
 
     # Telemetry interval preference. Invalid values fall back to default
     # rather than 400-ing so a stale client can't brick settings saves.
@@ -343,6 +430,41 @@ async def update_settings(update: AppSettingsUpdate) -> AppSettings:
     if update.send_gap_seconds is not None:
         logger.info("Updating send_gap_seconds to %s", update.send_gap_seconds)
         kwargs["send_gap_seconds"] = update.send_gap_seconds
+    if update.replay_filter_hours is not None:
+        logger.info("Updating replay_filter_hours to %s", update.replay_filter_hours)
+        kwargs["replay_filter_hours"] = update.replay_filter_hours
+    if update.geofence_lat is not None:
+        kwargs["geofence_lat"] = update.geofence_lat
+    if update.geofence_lon is not None:
+        kwargs["geofence_lon"] = update.geofence_lon
+    if update.geofence_radius_km is not None:
+        kwargs["geofence_radius_km"] = update.geofence_radius_km
+    if update.geofence_channels is not None:
+        cleaned_channels: list[str] = []
+        for entry in update.geofence_channels:
+            name = (entry or "").strip()
+            if name and name.casefold() not in {c.casefold() for c in cleaned_channels}:
+                cleaned_channels.append(name)
+        kwargs["geofence_channels"] = cleaned_channels
+    if update.geofence_reply_window_minutes is not None:
+        kwargs["geofence_reply_window_minutes"] = update.geofence_reply_window_minutes
+    if update.message_age_limit_minutes is not None:
+        kwargs["message_age_limit_minutes"] = update.message_age_limit_minutes
+    if update.malformed_filter is not None:
+        kwargs["malformed_filter"] = update.malformed_filter
+    if update.one_byte_filter is not None:
+        kwargs["one_byte_filter"] = update.one_byte_filter
+    if update.repeated_hop_filter is not None:
+        kwargs["repeated_hop_filter"] = update.repeated_hop_filter
+    if update.map_import_enabled is not None:
+        kwargs["map_import_enabled"] = update.map_import_enabled
+    if update.map_import_radius_km is not None:
+        kwargs["map_import_radius_km"] = update.map_import_radius_km
+    geofence_changes = {
+        k: v for k, v in kwargs.items() if k.startswith(("geofence_", "map_import_"))
+    }
+    if geofence_changes:
+        logger.info("Updating geofence settings: %s", geofence_changes)
 
     # Flood scope
     flood_scope_changed = False
@@ -378,8 +500,61 @@ async def update_settings(update: AppSettingsUpdate) -> AppSettings:
             logger.info("known_regions changed; scheduling region backfill")
             asyncio.create_task(backfill_message_regions(result.known_regions))
 
+        # Re-import map locations straight away when the import was switched on
+        # or its area moved, instead of waiting for the daily run.
+        import_area_keys = {
+            "map_import_enabled",
+            "map_import_radius_km",
+            "geofence_lat",
+            "geofence_lon",
+        }
+        if (
+            result.map_import_enabled
+            and result.geofence_lat is not None
+            and result.geofence_lon is not None
+            and import_area_keys & kwargs.keys()
+        ):
+            asyncio.create_task(_background_map_import())
+
         return result
 
+    return await AppSettingsRepository.get()
+
+
+async def _background_map_import() -> None:
+    from app.services.map_import import run_map_import
+
+    try:
+        await run_map_import()
+    except Exception as exc:
+        logger.warning("Map import failed: %s", exc)
+
+
+@router.get("/map-import/locations", response_model=list[MapRepeaterLocation])
+async def get_map_import_locations() -> list[MapRepeaterLocation]:
+    """Imported map repeater locations, for placing hops on the route map.
+
+    Empty while the import is switched off, matching the geofence, which also
+    ignores the table then.
+    """
+    settings = await AppSettingsRepository.get()
+    if not settings.map_import_enabled:
+        return []
+    return await MapRepeaterLocationRepository.get_all()
+
+
+@router.post("/map-import", response_model=AppSettings)
+async def run_map_import_now() -> AppSettings:
+    """Fetch repeater locations from the MeshCore map now (for the geofence filter)."""
+    from app.services.map_import import run_map_import
+
+    try:
+        await run_map_import()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.warning("Map import failed: %s", exc)
+        raise HTTPException(status_code=502, detail=f"Map import failed: {exc}") from exc
     return await AppSettingsRepository.get()
 
 

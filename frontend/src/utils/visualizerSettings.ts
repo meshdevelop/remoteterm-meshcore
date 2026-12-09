@@ -15,6 +15,7 @@ export interface VisualizerSettings {
   autoOrbit: boolean;
   showControls: boolean;
   hidePacketFeed: boolean;
+  showFilterShield: boolean;
 }
 
 const VISUALIZER_DEFAULTS: VisualizerSettings = {
@@ -32,6 +33,7 @@ const VISUALIZER_DEFAULTS: VisualizerSettings = {
   autoOrbit: false,
   showControls: true,
   hidePacketFeed: false,
+  showFilterShield: true,
 };
 
 export function getVisualizerSettings(): VisualizerSettings {
@@ -92,6 +94,10 @@ export function getVisualizerSettings(): VisualizerSettings {
         typeof parsed.hidePacketFeed === 'boolean'
           ? parsed.hidePacketFeed
           : VISUALIZER_DEFAULTS.hidePacketFeed,
+      showFilterShield:
+        typeof parsed.showFilterShield === 'boolean'
+          ? parsed.showFilterShield
+          : VISUALIZER_DEFAULTS.showFilterShield,
     };
   } catch {
     return { ...VISUALIZER_DEFAULTS };

@@ -1,7 +1,7 @@
 """Tests for the Home Assistant MQTT Discovery fanout module."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -1040,3 +1040,279 @@ class TestMqttHaTelemetryWithLpp:
         assert payload["battery_volts"] == 4.1
         # No lpp keys
         assert not any(k.startswith("lpp_") for k in payload)
+
+
+# ---------------------------------------------------------------------------
+# Tracked channels: message and filter counters
+# ---------------------------------------------------------------------------
+
+
+class TestChannelStats:
+    CHANNEL_KEY = "C14F7B1E0416E4FA74F5F7B81A707B50"
+    RADIO_KEY = "ab" * 32
+
+    def test_discovery_configs(self):
+        from app.fanout.mqtt_ha import _channel_discovery_configs
+
+        configs = _channel_discovery_configs(
+            "meshcore", self.CHANNEL_KEY, "#nederland", self.RADIO_KEY
+        )
+        by_field = {topic.split("/")[-2]: cfg for topic, cfg in configs}
+        assert set(by_field) == {
+            "messages_total",
+            "replay_hidden_total",
+            "geofence_hidden_total",
+            "age_hidden_total",
+            "malformed_hidden_total",
+            "one_byte_hidden_total",
+            "repeated_hop_hidden_total",
+            "hidden_total",
+            "messages_1h",
+            "replay_hidden_1h",
+            "geofence_hidden_1h",
+            "hidden_1h",
+        }
+        geo = by_field["geofence_hidden_total"]
+        assert geo["state_class"] == "total_increasing"
+        assert geo["state_topic"] == "meshcore/ch_c14f7b1e0416/stats"
+        assert geo["device"]["name"] == "MeshCore #nederland"
+        assert geo["device"]["via_device"] == f"meshcore_{_node_id(self.RADIO_KEY)}"
+        assert by_field["geofence_hidden_1h"]["state_class"] == "measurement"
+
+    @pytest.mark.asyncio
+    async def test_health_tick_publishes_channel_stats(self, test_db):
+        from app.repository import MessageRepository
+
+        now = __import__("time").time()
+        await MessageRepository.create(
+            msg_type="CHAN",
+            text="Bot: hello",
+            conversation_key=self.CHANNEL_KEY,
+            sender_timestamp=int(now),
+            received_at=int(now),
+        )
+        await MessageRepository.record_filtered_channel_message(
+            conversation_key=self.CHANNEL_KEY,
+            reason="geofence",
+            text="Spam: buy",
+            sender_timestamp=int(now),
+            received_at=int(now),
+        )
+
+        mod = MqttHaModule("test", _base_config(tracked_channels=[self.CHANNEL_KEY.lower()]))
+        mod._radio_key = self.RADIO_KEY
+        mod._radio_name = "TenBoer"
+        mod._publisher = MagicMock()
+        mod._publisher.connected = True
+        mod._publisher.publish = AsyncMock()
+
+        await mod.on_health({"public_key": self.RADIO_KEY, "name": "TenBoer", "connected": True})
+
+        stats = [
+            c.args[1]
+            for c in mod._publisher.publish.call_args_list
+            if c.args[0] == "meshcore/ch_c14f7b1e0416/stats"
+        ]
+        assert stats == [
+            {
+                "messages_total": 1,
+                "messages_1h": 1,
+                "replay_hidden_total": 0,
+                "replay_hidden_1h": 0,
+                "geofence_hidden_total": 1,
+                "geofence_hidden_1h": 1,
+                "age_hidden_total": 0,
+                "malformed_hidden_total": 0,
+                "one_byte_hidden_total": 0,
+                "repeated_hop_hidden_total": 0,
+                "hidden_total": 1,
+                "hidden_1h": 1,
+            }
+        ]
+
+        # A second tick within the interval doesn't publish again.
+        mod._publisher.publish.reset_mock()
+        await mod.on_health({"public_key": self.RADIO_KEY, "name": "TenBoer", "connected": True})
+        assert not any(
+            c.args[0] == "meshcore/ch_c14f7b1e0416/stats"
+            for c in mod._publisher.publish.call_args_list
+        )
+
+    @pytest.mark.asyncio
+    async def test_router_validates_tracked_channels(self):
+        from fastapi import HTTPException
+
+        from app.routers.fanout import _validate_mqtt_ha_config
+
+        config = _base_config(tracked_channels=[self.CHANNEL_KEY.lower(), self.CHANNEL_KEY])
+        _validate_mqtt_ha_config(config)
+        assert config["tracked_channels"] == [self.CHANNEL_KEY]
+        with pytest.raises(HTTPException):
+            _validate_mqtt_ha_config(_base_config(tracked_channels=["public"]))
+
+
+# ---------------------------------------------------------------------------
+# Entities survive restarts; availability; retire on delete/disable
+# ---------------------------------------------------------------------------
+
+
+def _connected_module(config_id: str = "cfg-1", **config) -> MqttHaModule:
+    mod = MqttHaModule(config_id, _base_config(**config))
+    mod._radio_key = "aabbccddeeff" * 5 + "aabb"
+    mod._publisher = MagicMock()
+    mod._publisher.connected = True
+    mod._publisher.publish = AsyncMock()
+    mod._publisher.stop = AsyncMock()
+    mod._publisher._client = MagicMock()
+    mod._publisher._client.publish = AsyncMock()
+    return mod
+
+
+class TestEntityLifecycle:
+    @pytest.fixture(autouse=True)
+    def _clean_registry(self):
+        from app.fanout import mqtt_ha
+
+        mqtt_ha._PUBLISHED_DISCOVERY_TOPICS.clear()
+        yield
+        mqtt_ha._PUBLISHED_DISCOVERY_TOPICS.clear()
+
+    @pytest.mark.asyncio
+    async def test_stop_keeps_entities_and_marks_offline(self):
+        mod = _connected_module()
+        await mod._publish_discovery()
+        mod._publisher._client.publish.reset_mock()
+
+        await mod.stop()
+
+        calls = mod._publisher._client.publish.call_args_list
+        assert [c.args for c in calls] == [("meshcore/remoteterm_cfg-1/availability", "offline")]
+        assert calls[0].kwargs == {"retain": True}
+
+    @pytest.mark.asyncio
+    async def test_retire_removes_entities_and_availability(self):
+        mod = _connected_module()
+        await mod._publish_discovery()
+        published = list(mod._discovery_topics)
+        mod._publisher._client.publish.reset_mock()
+
+        await mod.retire()
+
+        cleared = [c.args[0] for c in mod._publisher._client.publish.call_args_list]
+        assert set(published) <= set(cleared)
+        assert "meshcore/remoteterm_cfg-1/availability" in cleared
+        assert all(c.args[1] == b"" for c in mod._publisher._client.publish.call_args_list)
+
+    @pytest.mark.asyncio
+    async def test_discovery_configs_carry_availability_topic(self):
+        mod = _connected_module()
+        await mod._publish_discovery()
+        configs = [
+            c.args[1]
+            for c in mod._publisher.publish.call_args_list
+            if c.args[0].startswith("homeassistant/")
+        ]
+        assert configs
+        assert all(
+            cfg["availability_topic"] == "meshcore/remoteterm_cfg-1/availability" for cfg in configs
+        )
+
+    @pytest.mark.asyncio
+    async def test_connect_publishes_online(self):
+        mod = _connected_module()
+        await mod._on_broker_connected()
+        first = mod._publisher._client.publish.call_args_list[0]
+        assert first.args == ("meshcore/remoteterm_cfg-1/availability", "online")
+        assert first.kwargs == {"retain": True}
+
+    def test_last_will_is_configured(self):
+        mod = MqttHaModule("cfg-1", _base_config())
+        kwargs = mod._publisher._build_client_kwargs(
+            SimpleNamespace(
+                **{
+                    "broker_host": "h",
+                    "broker_port": 1883,
+                    "username": "",
+                    "password": "",
+                    "use_tls": False,
+                    "tls_insecure": False,
+                }
+            )
+        )
+        will = kwargs["will"]
+        assert will.topic == "meshcore/remoteterm_cfg-1/availability"
+        assert will.payload == "offline"
+        assert will.retain is True
+
+    @pytest.mark.asyncio
+    async def test_reload_clears_topics_the_new_instance_no_longer_makes(self, test_db):
+        channel = "C14F7B1E0416E4FA74F5F7B81A707B50"
+        old = _connected_module(tracked_channels=[channel])
+        await old._publish_discovery()
+        channel_topics = [t for t in old._discovery_topics if "meshcore_ch_" in t]
+        assert channel_topics
+        await old.stop()
+
+        new = _connected_module()  # same config id, channel unticked
+        new._clear_retained_topics = AsyncMock()
+        await new._publish_discovery()
+
+        cleared = new._clear_retained_topics.call_args[0][0]
+        assert set(channel_topics) <= set(cleared)
+
+
+class TestManagerRetire:
+    @pytest.mark.asyncio
+    async def test_reload_of_enabled_config_does_not_retire(self):
+        from app.fanout.manager import FanoutManager
+
+        manager = FanoutManager()
+        module = MagicMock()
+        module.retire = AsyncMock()
+        module.stop = AsyncMock()
+        manager._modules["cfg-1"] = (module, {})
+        manager._start_module = AsyncMock()
+        with patch(
+            "app.repository.fanout.FanoutConfigRepository.get",
+            AsyncMock(return_value={"id": "cfg-1", "enabled": True, "type": "mqtt_ha"}),
+        ):
+            await manager.reload_config("cfg-1")
+        module.retire.assert_not_awaited()
+        module.stop.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_disable_and_delete_retire(self):
+        from app.fanout.manager import FanoutManager
+
+        manager = FanoutManager()
+        for enabled in (False, None):
+            module = MagicMock()
+            module.retire = AsyncMock()
+            module.stop = AsyncMock()
+            manager._modules["cfg-1"] = (module, {})
+            cfg = None if enabled is None else {"id": "cfg-1", "enabled": False}
+            with patch(
+                "app.repository.fanout.FanoutConfigRepository.get", AsyncMock(return_value=cfg)
+            ):
+                await manager.reload_config("cfg-1")
+            module.retire.assert_awaited_once()
+
+        module = MagicMock()
+        module.retire = AsyncMock()
+        module.stop = AsyncMock()
+        manager._modules["cfg-2"] = (module, {})
+        await manager.remove_config("cfg-2")
+        module.retire.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_shutdown_does_not_retire(self):
+        from app.fanout.manager import FanoutManager
+
+        manager = FanoutManager()
+        module = MagicMock()
+        module.retire = AsyncMock()
+        module.stop = AsyncMock()
+        manager._modules["cfg-1"] = (module, {})
+        await manager.stop_all()
+        module.retire.assert_not_awaited()
+        module.stop.assert_awaited_once()

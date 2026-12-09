@@ -9,6 +9,8 @@
 
 > [!NOTE]
 > This is a fork of [jkingsman/Remote-Terminal-for-MeshCore](https://github.com/jkingsman/Remote-Terminal-for-MeshCore). The original author is on a [development pause](https://github.com/jkingsman/Remote-Terminal-for-MeshCore/issues/343), so this fork continues the work. The goal is to merge it back into upstream later.
+>
+> **meshdevelop fork:** this copy is a fork of [statico/remoteterm-meshcore](https://github.com/statico/remoteterm-meshcore) that adds client-side spam filters for channel messages (replay, geofence, path checks) and some Home Assistant improvements. See [docs/FORK_CHANGES.md](docs/FORK_CHANGES.md).
 
 RemoteTerm is a server and web interface for MeshCore mesh radio networks. It connects to a companion radio and gives you a full messaging and management tool in your browser.
 

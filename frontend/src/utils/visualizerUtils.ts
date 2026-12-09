@@ -17,6 +17,10 @@ export interface Particle {
   label: PacketLabel;
   fromNodeId: string;
   toNodeId: string;
+  /** Channel filter that hid this packet; set on the final hop into the self node. */
+  filteredReason?: string;
+  /** A deflected packet bouncing back off the filter shield; dies at BOUNCE_DISTANCE. */
+  bounce?: boolean;
 }
 
 interface ObservedPath {
@@ -31,6 +35,8 @@ export interface PendingPacket {
   paths: ObservedPath[];
   firstSeen: number;
   expiresAt: number;
+  /** Set when RemoteTerm's channel filters hid the message (raw_packet filtered_reason). */
+  filteredReason?: string;
 }
 
 export interface ParsedPacket {
@@ -93,6 +99,17 @@ export const PARTICLE_COLOR_MAP: Record<PacketLabel, string> = {
 };
 
 export const PARTICLE_SPEED = 0.008;
+
+// =============================================================================
+// FILTER SHIELD (packets hidden by RemoteTerm's channel spam filters)
+// =============================================================================
+
+export { FILTER_REASONS, filterReasonColor } from './filterReasons';
+
+/** How long one shield flash lasts. */
+export const SHIELD_DURATION_MS = 900;
+/** How far back along the last link a deflected packet travels (fraction of the link). */
+export const BOUNCE_DISTANCE = 0.35;
 // Traffic pattern analysis thresholds
 // Be conservative - once split, we can't unsplit, so require strong evidence
 const MIN_OBSERVATIONS_TO_SPLIT = 20; // Need at least this many unique sources per next-hop group

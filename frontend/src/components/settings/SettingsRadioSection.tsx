@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from '../ui/dialog';
 import { api } from '../../api';
+import { clearImportedRepeaterLocationsCache } from '../../hooks/useImportedRepeaterLocations';
 import { RADIO_PRESETS } from '../../utils/radioPresets';
 import { stripRegionScopePrefix } from '../../utils/regionScope';
 import type {
@@ -210,6 +211,19 @@ export function SettingsRadioSection({
   const [knownRegions, setKnownRegions] = useState('');
   const [maxRadioContacts, setMaxRadioContacts] = useState('');
   const [sendGapSeconds, setSendGapSeconds] = useState('');
+  const [replayFilterHours, setReplayFilterHours] = useState('');
+  const [messageAgeLimit, setMessageAgeLimit] = useState('');
+  const [malformedFilter, setMalformedFilter] = useState(false);
+  const [oneByteFilter, setOneByteFilter] = useState(false);
+  const [repeatedHopFilter, setRepeatedHopFilter] = useState(false);
+  const [geofenceLat, setGeofenceLat] = useState('');
+  const [geofenceLon, setGeofenceLon] = useState('');
+  const [geofenceRadius, setGeofenceRadius] = useState('');
+  const [geofenceReplyWindow, setGeofenceReplyWindow] = useState('');
+  const [mapImportEnabled, setMapImportEnabled] = useState(false);
+  const [mapImportRadius, setMapImportRadius] = useState('');
+  const [mapImporting, setMapImporting] = useState(false);
+  const [resendIgnoreRepeaters, setResendIgnoreRepeaters] = useState('');
   const [floodBusy, setFloodBusy] = useState(false);
   const [floodError, setFloodError] = useState<string | null>(null);
 
@@ -241,6 +255,18 @@ export function SettingsRadioSection({
     setKnownRegions((appSettings.known_regions ?? []).join('\n'));
     setMaxRadioContacts(String(appSettings.max_radio_contacts));
     setSendGapSeconds(String(appSettings.send_gap_seconds));
+    setReplayFilterHours(String(appSettings.replay_filter_hours ?? 0));
+    setMessageAgeLimit(String(appSettings.message_age_limit_minutes ?? 0));
+    setMalformedFilter(appSettings.malformed_filter ?? false);
+    setOneByteFilter(appSettings.one_byte_filter ?? false);
+    setRepeatedHopFilter(appSettings.repeated_hop_filter ?? false);
+    setGeofenceLat(appSettings.geofence_lat == null ? '' : String(appSettings.geofence_lat));
+    setGeofenceLon(appSettings.geofence_lon == null ? '' : String(appSettings.geofence_lon));
+    setGeofenceRadius(String(appSettings.geofence_radius_km ?? 0));
+    setGeofenceReplyWindow(String(appSettings.geofence_reply_window_minutes ?? 10));
+    setMapImportEnabled(appSettings.map_import_enabled ?? false);
+    setMapImportRadius(String(appSettings.map_import_radius_km ?? 300));
+    setResendIgnoreRepeaters((appSettings.auto_resend_ignore_repeaters ?? []).join(', '));
   }, [appSettings]);
 
   const currentPreset = useMemo(() => {
@@ -444,6 +470,112 @@ export function SettingsRadioSection({
           return;
         }
         update.send_gap_seconds = newSendGap;
+      }
+      const newReplayHours = Number(replayFilterHours);
+      if (
+        replayFilterHours.trim() !== '' &&
+        newReplayHours !== (appSettings.replay_filter_hours ?? 0)
+      ) {
+        if (!Number.isInteger(newReplayHours) || newReplayHours < 0 || newReplayHours > 168) {
+          setFloodError('Replay filter must be a whole number of hours between 0 and 168');
+          return;
+        }
+        update.replay_filter_hours = newReplayHours;
+      }
+      // Ignored repeaters: hex key prefixes, separated by commas, spaces or newlines.
+      const parsedIgnore = resendIgnoreRepeaters
+        .split(/[\s,]+/)
+        .map((p) => p.trim().toLowerCase())
+        .filter((p) => p.length > 0);
+      if (
+        JSON.stringify(parsedIgnore) !==
+        JSON.stringify(appSettings.auto_resend_ignore_repeaters ?? [])
+      ) {
+        if (parsedIgnore.some((p) => !/^(0x)?([0-9a-f]{2}){1,32}$/.test(p))) {
+          setFloodError('Ignored repeaters must be hex key prefixes of whole bytes, e.g. 3dd6');
+          return;
+        }
+        update.auto_resend_ignore_repeaters = parsedIgnore;
+      }
+      const newAgeLimit = Number(messageAgeLimit);
+      if (
+        messageAgeLimit.trim() !== '' &&
+        newAgeLimit !== (appSettings.message_age_limit_minutes ?? 0)
+      ) {
+        if (!Number.isInteger(newAgeLimit) || newAgeLimit < 0 || newAgeLimit > 10080) {
+          setFloodError('Message age limit must be a whole number of minutes between 0 and 10080');
+          return;
+        }
+        update.message_age_limit_minutes = newAgeLimit;
+      }
+      if (malformedFilter !== (appSettings.malformed_filter ?? false)) {
+        update.malformed_filter = malformedFilter;
+      }
+      if (oneByteFilter !== (appSettings.one_byte_filter ?? false)) {
+        update.one_byte_filter = oneByteFilter;
+      }
+      if (repeatedHopFilter !== (appSettings.repeated_hop_filter ?? false)) {
+        update.repeated_hop_filter = repeatedHopFilter;
+      }
+
+      // Geofence: centre, radius (0 = off), channels and reply window.
+      const newRadius = Number(geofenceRadius);
+      if (geofenceRadius.trim() !== '' && newRadius !== (appSettings.geofence_radius_km ?? 0)) {
+        if (isNaN(newRadius) || newRadius < 0 || newRadius > 1000) {
+          setFloodError('Geofence radius must be between 0 and 1000 km');
+          return;
+        }
+        update.geofence_radius_km = newRadius;
+      }
+      const geofenceOn = geofenceRadius.trim() !== '' && newRadius > 0;
+      if (geofenceOn && (geofenceLat.trim() === '' || geofenceLon.trim() === '')) {
+        setFloodError('Set the geofence centre latitude and longitude');
+        return;
+      }
+      if (geofenceLat.trim() !== '') {
+        const newLat = Number(geofenceLat);
+        if (isNaN(newLat) || newLat < -90 || newLat > 90) {
+          setFloodError('Geofence latitude must be between -90 and 90');
+          return;
+        }
+        if (newLat !== appSettings.geofence_lat) update.geofence_lat = newLat;
+      }
+      if (geofenceLon.trim() !== '') {
+        const newLon = Number(geofenceLon);
+        if (isNaN(newLon) || newLon < -180 || newLon > 180) {
+          setFloodError('Geofence longitude must be between -180 and 180');
+          return;
+        }
+        if (newLon !== appSettings.geofence_lon) update.geofence_lon = newLon;
+      }
+      const newReplyWindow = Number(geofenceReplyWindow);
+      if (
+        geofenceReplyWindow.trim() !== '' &&
+        newReplyWindow !== (appSettings.geofence_reply_window_minutes ?? 10)
+      ) {
+        if (!Number.isInteger(newReplyWindow) || newReplyWindow < 0 || newReplyWindow > 1440) {
+          setFloodError('Reply window must be a whole number of minutes between 0 and 1440');
+          return;
+        }
+        update.geofence_reply_window_minutes = newReplyWindow;
+      }
+      if (mapImportEnabled !== (appSettings.map_import_enabled ?? false)) {
+        update.map_import_enabled = mapImportEnabled;
+      }
+      const newImportRadius = Number(mapImportRadius);
+      if (
+        mapImportRadius.trim() !== '' &&
+        newImportRadius !== (appSettings.map_import_radius_km ?? 300)
+      ) {
+        if (isNaN(newImportRadius) || newImportRadius <= 0 || newImportRadius > 2000) {
+          setFloodError('Map import radius must be between 1 and 2000 km');
+          return;
+        }
+        update.map_import_radius_km = newImportRadius;
+      }
+      if (mapImportEnabled && (geofenceLat.trim() === '' || geofenceLon.trim() === '')) {
+        setFloodError('Set the geofence centre before turning on the map import');
+        return;
       }
       if (Object.keys(update).length > 0) {
         await onSaveAppSettings(update);
@@ -1202,6 +1334,26 @@ export function SettingsRadioSection({
             </p>
           </div>
         </div>
+
+        {appSettings.auto_resend_channel && (
+          <div className="space-y-2 rounded-md border border-border/60 p-3">
+            <Label htmlFor="auto-resend-ignore-repeaters">Ignore Echoes From Repeaters</Label>
+            <Input
+              id="auto-resend-ignore-repeaters"
+              value={resendIgnoreRepeaters}
+              onChange={(e) => setResendIgnoreRepeaters(e.target.value)}
+              placeholder="e.g. 3dd6"
+              spellCheck={false}
+              autoComplete="off"
+            />
+            <p className="text-[0.8125rem] text-muted-foreground">
+              Public-key prefixes (hex) of repeaters that echo your messages but don&apos;t pass
+              them on. A message echoed only by these repeaters still counts as unheard and is
+              resent once. An echo that also went through another repeater counts as heard. Separate
+              several with commas. Saved with Save Messaging Settings.
+            </p>
+          </div>
+        )}
       </div>
 
       <div className="space-y-2">
@@ -1350,6 +1502,237 @@ export function SettingsRadioSection({
           seconds. A repeater cannot hear while it repeats, so messages sent too close together get
           lost. This setting is the longest wait.
         </p>
+      </div>
+
+      <div className="space-y-2">
+        <Label htmlFor="replay-filter-hours">Hide Replayed Channel Messages</Label>
+        <div className="flex items-center gap-2">
+          <Input
+            id="replay-filter-hours"
+            type="number"
+            min="0"
+            max="168"
+            step="1"
+            value={replayFilterHours}
+            onChange={(e) => setReplayFilterHours(e.target.value)}
+            className="w-28"
+          />
+          <span className="text-sm text-muted-foreground">hours (0 = off)</span>
+        </div>
+        <p className="text-[0.8125rem] text-muted-foreground">
+          Drops an incoming channel message whose text exactly matches one already on that channel
+          within this many hours but with a different timestamp, such as someone replaying old
+          messages. Short common texts like &quot;ok&quot; from different people within the window
+          are dropped too. Your own messages and normal repeats are not affected. This is the
+          default for all channels; the filter button in a channel's header can override it.
+        </p>
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex items-center gap-2">
+          <Label htmlFor="message-age-limit">Message Age Limit</Label>
+          <Input
+            id="message-age-limit"
+            type="number"
+            min="0"
+            max="10080"
+            step="1"
+            value={messageAgeLimit}
+            onChange={(e) => setMessageAgeLimit(e.target.value)}
+            className="w-28"
+          />
+          <span className="text-sm text-muted-foreground">minutes (0 = off)</span>
+        </div>
+        <p className="text-[0.8125rem] text-muted-foreground">
+          Hides channel messages whose send time is more than this far before or after the moment
+          they were received: late replays of old messages, and spam stamped in the future to stay
+          at the top. Nodes with a wrong clock are caught too, so start generous (60 minutes or
+          more). This is the default for all channels; the filter button in a channel's header can
+          override it.
+        </p>
+        <div className="flex items-start gap-3">
+          <Checkbox
+            id="malformed-filter"
+            checked={malformedFilter}
+            onCheckedChange={(checked) => setMalformedFilter(checked === true)}
+            className="mt-0.5"
+          />
+          <div className="space-y-1">
+            <Label htmlFor="malformed-filter">Hide Malformed Channel Messages</Label>
+            <p className="text-[0.8125rem] text-muted-foreground">
+              Messages with a zero timestamp, a timestamp more than a week off, or no text. This is
+              the default for all channels; the filter button in a channel's header can override it.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-start gap-3">
+          <Checkbox
+            id="one-byte-filter"
+            checked={oneByteFilter}
+            onCheckedChange={(checked) => setOneByteFilter(checked === true)}
+            className="mt-0.5"
+          />
+          <div className="space-y-1">
+            <Label htmlFor="one-byte-filter">Hide Messages with 1-Byte Paths</Label>
+            <p className="text-[0.8125rem] text-muted-foreground">
+              Messages whose route uses 1-byte repeater hashes (old firmware or default settings).
+              Such paths are too short to tell repeaters apart, so the geofence can hardly judge
+              them. Direct messages without hops are not affected. This is the default for all
+              channels; the filter button in a channel&apos;s header can override it.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-start gap-3">
+          <Checkbox
+            id="repeated-hop-filter"
+            checked={repeatedHopFilter}
+            onCheckedChange={(checked) => setRepeatedHopFilter(checked === true)}
+            className="mt-0.5"
+          />
+          <div className="space-y-1">
+            <Label htmlFor="repeated-hop-filter">Hide Messages with a Repeated Hop</Label>
+            <p className="text-[0.8125rem] text-muted-foreground">
+              Messages whose route contains the same repeater hash twice (2-byte or longer hashes).
+              A repeater forwards a packet only once, so this points to a forged path: a
+              spammer&apos;s made-up start or a replay that kept its original route. This is the
+              default for all channels; the filter button in a channel&apos;s header can override
+              it.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <Label>Geofence Channel Messages</Label>
+        <div className="grid grid-cols-3 gap-2">
+          <div className="space-y-1">
+            <Label htmlFor="geofence-lat" className="text-xs text-muted-foreground">
+              Centre latitude
+            </Label>
+            <Input
+              id="geofence-lat"
+              type="number"
+              step="any"
+              placeholder="52.37"
+              value={geofenceLat}
+              onChange={(e) => setGeofenceLat(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="geofence-lon" className="text-xs text-muted-foreground">
+              Centre longitude
+            </Label>
+            <Input
+              id="geofence-lon"
+              type="number"
+              step="any"
+              placeholder="4.90"
+              value={geofenceLon}
+              onChange={(e) => setGeofenceLon(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="geofence-radius" className="text-xs text-muted-foreground">
+              Radius (km, 0 = off)
+            </Label>
+            <Input
+              id="geofence-radius"
+              type="number"
+              min="0"
+              max="1000"
+              step="any"
+              value={geofenceRadius}
+              onChange={(e) => setGeofenceRadius(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Label htmlFor="geofence-reply-window" className="text-xs text-muted-foreground">
+            Reply window
+          </Label>
+          <Input
+            id="geofence-reply-window"
+            type="number"
+            min="0"
+            max="1440"
+            step="1"
+            value={geofenceReplyWindow}
+            onChange={(e) => setGeofenceReplyWindow(e.target.value)}
+            className="w-28"
+          />
+          <span className="text-sm text-muted-foreground">minutes (0 = off)</span>
+        </div>
+        <p className="text-[0.8125rem] text-muted-foreground">
+          Applies to the channels where you switch it on, with the filter button in the channel
+          header. There it drops an incoming message when most of the first three repeaters in its
+          path that have a known location lie inside the circle (a first hop with a 3-byte hash and
+          a single match decides on its own). A short hop hash that matches repeaters both inside
+          and outside is resolved by the neighbouring hops; if that fails, the first hop counts as
+          inside when any match is inside. Repeaters without a location don't count. Messages that
+          @-mention you always come through, as does anything arriving within the reply window after
+          your own message on that channel. Dropped packets stay in the packet feed.
+        </p>
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex items-start gap-3 rounded-md border border-border/60 p-3">
+          <Checkbox
+            id="map-import-enabled"
+            checked={mapImportEnabled}
+            onCheckedChange={(checked) => setMapImportEnabled(checked === true)}
+            className="mt-0.5"
+          />
+          <div className="space-y-2">
+            <Label htmlFor="map-import-enabled">Repeater Locations from the MeshCore Map</Label>
+            <p className="text-[0.8125rem] text-muted-foreground">
+              Once a day, fetch repeater locations from map.meshcore.io for repeaters near the
+              geofence centre on your radio's frequency. They fill in path hops whose adverts never
+              reached you with a location. Locations heard from adverts always take precedence.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Label htmlFor="map-import-radius" className="text-xs text-muted-foreground">
+                Import radius (km)
+              </Label>
+              <Input
+                id="map-import-radius"
+                type="number"
+                min="1"
+                max="2000"
+                step="any"
+                value={mapImportRadius}
+                onChange={(e) => setMapImportRadius(e.target.value)}
+                className="w-28"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={mapImporting || !appSettings.map_import_enabled}
+                onClick={async () => {
+                  setMapImporting(true);
+                  try {
+                    const result = await api.runMapImport();
+                    clearImportedRepeaterLocationsCache();
+                    toast.success(`Imported ${result.map_import_count} repeater locations`);
+                    await onSaveAppSettings({});
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : 'Map import failed');
+                  } finally {
+                    setMapImporting(false);
+                  }
+                }}
+              >
+                {mapImporting ? 'Importing…' : 'Import now'}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {appSettings.map_import_last_at
+                ? `Last import: ${new Date(appSettings.map_import_last_at * 1000).toLocaleString()}, ${appSettings.map_import_count} repeaters`
+                : 'Not imported yet'}
+            </p>
+          </div>
+        </div>
       </div>
 
       {floodError && (
