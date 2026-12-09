@@ -8,6 +8,7 @@ import { useEntranceSettled } from '../hooks/useEntranceSettled';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './ui/sheet';
 import { DetailPaneSkeleton } from './LoadingSkeletons';
 import { toast } from './ui/sonner';
+import { FILTER_REASONS } from '../utils/filterReasons';
 import type {
   Channel,
   ChannelDetail,
@@ -242,19 +243,24 @@ function filteredTotal(detail: ChannelDetail): number {
   ].reduce((sum, c) => sum + (c?.all_time ?? 0), 0);
 }
 
+// Replayed and Geofenced always get a row; the other filters only once they
+// caught something. Rows follow the order in which the filters are applied.
+const ALWAYS_SHOWN_FILTER_ROWS = new Set<string>(['replay', 'geofence']);
+
 function FilteredCountsTable({ counts }: { counts: ChannelFilteredCounts }) {
-  const rows: { label: string; c: ChannelMessageCounts }[] = [
-    { label: 'Replayed', c: counts.replay },
-    { label: 'Geofenced', c: counts.geofence },
-  ];
-  // Age and malformed are optional filters: only show their rows once they caught something.
-  if (counts.age && counts.age.all_time > 0) rows.push({ label: 'Too old/new', c: counts.age });
-  if (counts.malformed && counts.malformed.all_time > 0)
-    rows.push({ label: 'Malformed', c: counts.malformed });
-  if (counts.one_byte && counts.one_byte.all_time > 0)
-    rows.push({ label: '1-byte path', c: counts.one_byte });
-  if (counts.repeated_hop && counts.repeated_hop.all_time > 0)
-    rows.push({ label: 'Repeated hop', c: counts.repeated_hop });
+  const rows: { label: string; c: ChannelMessageCounts }[] = [];
+  for (const { reason, label } of FILTER_REASONS) {
+    const c = counts[reason as keyof ChannelFilteredCounts];
+    if (!c) continue;
+    if (ALWAYS_SHOWN_FILTER_ROWS.has(reason) || c.all_time > 0) rows.push({ label, c });
+  }
+  const sum = (key: keyof ChannelMessageCounts) => rows.reduce((total, { c }) => total + c[key], 0);
+  const total = {
+    last_1h: sum('last_1h'),
+    last_24h: sum('last_24h'),
+    last_7d: sum('last_7d'),
+    all_time: sum('all_time'),
+  };
   return (
     <div className="mt-2.5">
       <span className="text-muted-foreground text-xs">Hidden by filters</span>
@@ -279,6 +285,15 @@ function FilteredCountsTable({ counts }: { counts: ChannelFilteredCounts }) {
             </tr>
           ))}
         </tbody>
+        <tfoot>
+          <tr className="font-semibold border-t border-border">
+            <td className="text-left">Total</td>
+            <td className="text-right">{total.last_1h.toLocaleString()}</td>
+            <td className="text-right">{total.last_24h.toLocaleString()}</td>
+            <td className="text-right">{total.last_7d.toLocaleString()}</td>
+            <td className="text-right">{total.all_time.toLocaleString()}</td>
+          </tr>
+        </tfoot>
       </table>
     </div>
   );
