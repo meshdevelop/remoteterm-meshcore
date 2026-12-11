@@ -101,8 +101,12 @@ export function RepeaterDashboard({
     setPassword,
     rememberPassword,
     setRememberPassword,
-    persistAfterLogin,
-    forgetPassword,
+    savedState,
+    savedDetail,
+    credentialsFor,
+    afterLogin,
+    clearTypedPassword,
+    forgetSavedPassword,
   } = useRememberedServerPassword('repeater', conversation.id);
 
   // Telemetry history: preload from stored data, refresh from live status
@@ -149,15 +153,15 @@ export function RepeaterDashboard({
   const isFav = contact?.favorite ?? false;
 
   const handleRepeaterLogin = async (nextPassword: string) => {
-    await login(nextPassword);
-    persistAfterLogin(nextPassword);
+    const credentials = credentialsFor(nextPassword);
+    const response = await login(credentials);
+    afterLogin(credentials, response);
   };
   const handleRepeaterGuestLogin = async () => {
     await loginAsGuest();
-    persistAfterLogin('');
   };
   const handleReenterPassword = () => {
-    forgetPassword();
+    clearTypedPassword();
     resetLogin();
   };
 
@@ -327,13 +331,16 @@ export function RepeaterDashboard({
             onRememberPasswordChange={setRememberPassword}
             onLogin={handleRepeaterLogin}
             onLoginAsGuest={handleRepeaterGuestLogin}
+            savedPassword={savedState}
+            savedPasswordDetail={savedDetail}
+            onForgetSavedPassword={() => void forgetSavedPassword()}
           />
         ) : (
           <div className="space-y-4">
             <ServerLoginStatusBanner
               attempt={lastLoginAttempt}
               loading={loginLoading}
-              canRetryPassword={password.trim().length > 0}
+              canRetryPassword={password.trim().length > 0 || savedState === 'saved'}
               onRetryPassword={() => handleRepeaterLogin(password)}
               onRetryBlank={handleRepeaterGuestLogin}
               onReenterPassword={handleReenterPassword}

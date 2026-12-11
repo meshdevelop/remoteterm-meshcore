@@ -639,6 +639,20 @@ class RepeaterLoginRequest(BaseModel):
     password: str = Field(
         default="", description="Repeater password (empty string for guest login)"
     )
+    use_saved_password: bool = Field(
+        default=False,
+        description=(
+            "Log in with the password saved on the server for this contact. Only used when "
+            "`password` is empty; 409 when none is saved or it cannot be decrypted."
+        ),
+    )
+    remember_password: bool | None = Field(
+        default=None,
+        description=(
+            "For a typed password: true saves it (encrypted) after a confirmed login, false "
+            "deletes any saved password, null leaves the saved password as it is."
+        ),
+    )
 
 
 class RepeaterLoginResponse(BaseModel):
@@ -650,6 +664,24 @@ class RepeaterLoginResponse(BaseModel):
         default=None,
         description="Optional warning or error message when authentication was not confirmed",
     )
+    password_saved: bool | None = Field(
+        default=None,
+        description=(
+            "Outcome of remember_password=true: true when the password is now saved, false when "
+            "it was not (login not confirmed, or no radio key); null when not requested"
+        ),
+    )
+    password_note: str | None = Field(
+        default=None, description="Why the password was not saved, when password_saved is false"
+    )
+
+
+class ServerPasswordStatus(BaseModel):
+    """Whether a password is saved for a repeater / room server. Never the password itself."""
+
+    saved: bool = Field(description="A password is stored for this contact")
+    usable: bool = Field(description="It can be decrypted with the current radio key")
+    detail: str | None = Field(default=None, description="Why a saved password is not usable")
 
 
 class RepeaterStatusResponse(BaseModel):

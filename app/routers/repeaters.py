@@ -24,17 +24,21 @@ from app.models import (
     RepeaterRegionEntry,
     RepeaterRegionsResponse,
     RepeaterStatusResponse,
+    ServerPasswordStatus,
     TelemetryHistoryEntry,
 )
 from app.repository import ContactRepository, RepeaterTelemetryRepository
 from app.routers.contacts import _ensure_on_radio, _resolve_contact_or_404
 from app.routers.server_control import (
+    apply_remember_password,
     batch_cli_fetch,
     fetch_repeater_owner_info_binary,
     prepare_authenticated_contact_connection,
     require_server_capable_contact,
+    resolve_login_password,
     send_contact_cli_command,
 )
+from app.services import server_passwords
 from app.services.radio_runtime import radio_runtime as radio_manager
 
 logger = logging.getLogger(__name__)
@@ -81,13 +85,33 @@ async def repeater_login(public_key: str, request: RepeaterLoginRequest) -> Repe
     radio_manager.require_connected()
     contact = await _resolve_contact_or_404(public_key)
     _require_repeater(contact)
+    password = await resolve_login_password(contact, request)
 
     async with radio_manager.radio_operation(
         "repeater_login",
         pause_polling=True,
         suspend_auto_fetch=True,
     ) as mc:
-        return await prepare_repeater_connection(mc, contact, request.password)
+        response = await prepare_repeater_connection(mc, contact, password)
+    return await apply_remember_password(contact, request, response)
+
+
+@router.get("/{public_key}/server-password", response_model=ServerPasswordStatus)
+async def get_server_password_status(public_key: str) -> ServerPasswordStatus:
+    """Whether a password is saved for this repeater / room server (never the password)."""
+    contact = await _resolve_contact_or_404(public_key)
+    require_server_capable_contact(contact)
+    saved, usable, detail = await server_passwords.password_status(contact.public_key)
+    return ServerPasswordStatus(saved=saved, usable=usable, detail=detail)
+
+
+@router.delete("/{public_key}/server-password", response_model=ServerPasswordStatus)
+async def delete_server_password(public_key: str) -> ServerPasswordStatus:
+    """Forget the saved password for this repeater / room server."""
+    contact = await _resolve_contact_or_404(public_key)
+    require_server_capable_contact(contact)
+    await server_passwords.forget_password(contact.public_key)
+    return ServerPasswordStatus(saved=False, usable=False)
 
 
 @router.post("/{public_key}/repeater/status", response_model=RepeaterStatusResponse)

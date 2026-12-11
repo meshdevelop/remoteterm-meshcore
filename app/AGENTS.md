@@ -41,6 +41,7 @@ app/
 │   ├── dm_ack_tracker.py        # Pending DM ACK state
 │   ├── contact_reconciliation.py # Prefix-claim, sender-key backfill, name-history wiring
 │   ├── flood_scope.py           # Firmware-version-aware flood-scope set/clear command seam
+│   ├── server_passwords.py      # Saved repeater/room passwords, encrypted with a key derived from the radio's private key
 │   ├── radio_lifecycle.py       # Post-connect setup and reconnect/setup helpers
 │   ├── radio_commands.py        # Radio config/private-key command workflows
 │   ├── radio_stats.py           # In-memory local radio stats sampling and noise-floor history
@@ -266,7 +267,9 @@ Web Push is a standalone subsystem in `app/push/`, separate from the fanout modu
 - `POST /contacts/{public_key}/flood-scope-override` — per-contact regional override for flood-routed DMs (same tri-state as the channel endpoint)
 - `POST /contacts/{public_key}/trace`
 - `POST /contacts/{public_key}/path-discovery` — discover forward/return paths, persist the learned direct route, and sync it back to the radio best-effort
-- `POST /contacts/{public_key}/repeater/login` — one attempt on the effective route, then one flood retry on timeout
+- `POST /contacts/{public_key}/repeater/login` — one attempt on the effective route, then one flood retry on timeout. Body: `password`, `use_saved_password` (use the saved password when `password` is empty; 409 if none or undecryptable), `remember_password` (typed password: true saves it after a confirmed login, false forgets the saved one, null leaves it). Response adds `password_saved` / `password_note`.
+- `GET /contacts/{public_key}/server-password` — `{saved, usable, detail}` for a repeater/room server; never the password
+- `DELETE /contacts/{public_key}/server-password` — forget the saved password
 - `POST /contacts/{public_key}/repeater/status`
 - `POST /contacts/{public_key}/repeater/lpp-telemetry`
 - `POST /contacts/{public_key}/repeater/neighbors`
@@ -279,7 +282,7 @@ Web Push is a standalone subsystem in `app/push/`, separate from the fanout modu
 - `GET /contacts/{public_key}/repeater/telemetry-history` — stored telemetry history for a repeater (read-only, no radio access)
 - `POST /contacts/{public_key}/telemetry` — on-demand CayenneLPP telemetry from any contact (persists in `contact_telemetry_history`)
 - `GET /contacts/{public_key}/telemetry-history` — stored LPP telemetry history for a contact (read-only)
-- `POST /contacts/{public_key}/room/login` — one attempt on the effective route, then one flood retry on timeout
+- `POST /contacts/{public_key}/room/login` — one attempt on the effective route, then one flood retry on timeout; same password fields as the repeater login
 - `POST /contacts/{public_key}/room/status`
 - `POST /contacts/{public_key}/room/lpp-telemetry`
 - `POST /contacts/{public_key}/room/acl`
@@ -386,6 +389,7 @@ Main tables:
 - `contact_telemetry_history` (time-series LPP telemetry snapshots for tracked contacts; same schema as repeater table)
 - `fanout_configs` (MQTT, bot, webhook, Apprise, Pushbullet, Pushover, SQS integration configs)
 - `push_subscriptions` (Web Push browser subscriptions with delivery metadata; UNIQUE on endpoint)
+- `server_passwords` (migration 081: saved repeater/room passwords, one row per contact, deleted with the contact. `ciphertext` is a PyNaCl SecretBox under BLAKE2b(contact key, key = radio private key, person `remoteterm-pw-v1`), so the database alone reveals nothing; `radio_public_key` only explains why a password saved under another radio identity no longer decrypts. Logins can't use a hash because the real password must be sent to the server. Passwords never go back to the frontend.)
 - `app_settings` (includes `vapid_private_key` and `vapid_public_key` for Web Push VAPID signing)
 
 Contact route state is canonicalized on the backend:

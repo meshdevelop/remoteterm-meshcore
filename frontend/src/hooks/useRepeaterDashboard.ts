@@ -14,8 +14,11 @@ import type {
   RepeaterOwnerInfoResponse,
   RepeaterLppTelemetryResponse,
   RepeaterRegionsResponse,
+  RepeaterLoginResponse,
   CommandResponse,
+  ServerLoginCredentials,
 } from '../types';
+import { GUEST_LOGIN } from './useRememberedServerPassword';
 import {
   buildServerLoginAttemptFromError,
   buildServerLoginAttemptFromResponse,
@@ -193,7 +196,8 @@ export interface UseRepeaterDashboardResult {
   paneStates: Record<PaneName, PaneState>;
   consoleHistory: ConsoleEntry[];
   consoleLoading: boolean;
-  login: (password: string) => Promise<void>;
+  /** Resolves with the login response, or null when the request failed or was superseded */
+  login: (credentials: ServerLoginCredentials) => Promise<RepeaterLoginResponse | null>;
   loginAsGuest: () => Promise<void>;
   resetLogin: () => void;
   refreshPane: (pane: PaneName) => Promise<void>;
@@ -292,17 +296,20 @@ export function useRepeaterDashboard(
   }, [activeConversation]);
 
   const login = useCallback(
-    async (password: string) => {
+    async (credentials: ServerLoginCredentials): Promise<RepeaterLoginResponse | null> => {
       const publicKey = getPublicKey();
-      if (!publicKey) return;
+      if (!publicKey) return null;
       const conversationId = publicKey;
-      const method = password.trim().length > 0 ? 'password' : 'blank';
+      const method =
+        credentials.password.trim().length > 0 || credentials.use_saved_password
+          ? 'password'
+          : 'blank';
 
       setLoginLoading(true);
       setLoginError(null);
       try {
-        const result = await api.repeaterLogin(publicKey, password);
-        if (activeIdRef.current !== conversationId) return;
+        const result = await api.repeaterLogin(publicKey, credentials);
+        if (activeIdRef.current !== conversationId) return null;
         setLastLoginAttempt(buildServerLoginAttemptFromResponse(method, result, 'repeater'));
         setLoggedIn(true);
         if (!result.authenticated) {
@@ -310,8 +317,9 @@ export function useRepeaterDashboard(
           setLoginError(msg);
           toast.error(getLoginToastTitle(result.status), { description: msg });
         }
+        return result;
       } catch (err) {
-        if (activeIdRef.current !== conversationId) return;
+        if (activeIdRef.current !== conversationId) return null;
         const msg = err instanceof Error ? err.message : 'Login failed';
         setLastLoginAttempt(buildServerLoginAttemptFromError(method, msg, 'repeater'));
         setLoggedIn(true);
@@ -319,6 +327,7 @@ export function useRepeaterDashboard(
         toast.error('Login request failed', {
           description: `${msg}. The dashboard is still available, but repeater operations may fail until a login succeeds.`,
         });
+        return null;
       } finally {
         if (activeIdRef.current === conversationId) {
           setLoginLoading(false);
@@ -329,7 +338,7 @@ export function useRepeaterDashboard(
   );
 
   const loginAsGuest = useCallback(async () => {
-    await login('');
+    await login(GUEST_LOGIN);
   }, [login]);
 
   // Return to the login form (e.g. after a mistyped password).

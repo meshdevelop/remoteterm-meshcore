@@ -35,6 +35,8 @@ import type {
   RepeaterAclResponse,
   RepeaterAdvertIntervalsResponse,
   RepeaterLoginResponse,
+  ServerLoginCredentials,
+  ServerPasswordStatus,
   RepeaterLppTelemetryResponse,
   RepeaterNeighborsResponse,
   RepeaterNodeInfoResponse,
@@ -469,10 +471,10 @@ export const api = {
   getStatistics: () => fetchJson<StatisticsResponse>('/statistics'),
 
   // Granular repeater endpoints
-  repeaterLogin: (publicKey: string, password: string) =>
+  repeaterLogin: (publicKey: string, credentials: ServerLoginCredentials) =>
     fetchJson<RepeaterLoginResponse>(`/contacts/${publicKey}/repeater/login`, {
       method: 'POST',
-      body: JSON.stringify({ password }),
+      body: JSON.stringify(credentials),
     }),
   repeaterStatus: (publicKey: string) =>
     fetchJson<RepeaterStatusResponse>(`/contacts/${publicKey}/repeater/status`, {
@@ -519,10 +521,16 @@ export const api = {
     }),
   contactTelemetryHistory: (publicKey: string) =>
     fetchJson<TelemetryHistoryEntry[]>(`/contacts/${publicKey}/telemetry-history`),
-  roomLogin: (publicKey: string, password: string) =>
+  roomLogin: (publicKey: string, credentials: ServerLoginCredentials) =>
     fetchJson<RepeaterLoginResponse>(`/contacts/${publicKey}/room/login`, {
       method: 'POST',
-      body: JSON.stringify({ password }),
+      body: JSON.stringify(credentials),
+    }),
+  getServerPasswordStatus: (publicKey: string) =>
+    fetchJson<ServerPasswordStatus>(`/contacts/${publicKey}/server-password`),
+  deleteServerPassword: (publicKey: string) =>
+    fetchJson<ServerPasswordStatus>(`/contacts/${publicKey}/server-password`, {
+      method: 'DELETE',
     }),
   roomStatus: (publicKey: string) =>
     fetchJson<RepeaterStatusResponse>(`/contacts/${publicKey}/room/status`, {

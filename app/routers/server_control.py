@@ -12,6 +12,7 @@ from app.models import (
     CONTACT_TYPE_ROOM,
     CommandResponse,
     Contact,
+    RepeaterLoginRequest,
     RepeaterLoginResponse,
 )
 from app.radio_sync import (
@@ -20,6 +21,7 @@ from app.radio_sync import (
     drain_pending_messages,
 )
 from app.routers.contacts import _ensure_on_radio
+from app.services import server_passwords
 from app.services.radio_runtime import radio_runtime as radio_manager
 
 if TYPE_CHECKING:
@@ -57,6 +59,51 @@ def require_server_capable_contact(
             status_code=400,
             detail=f"Contact is not a supported server contact (type={contact.type}, expected one of {expected})",
         )
+
+
+async def resolve_login_password(contact: Contact, request: RepeaterLoginRequest) -> str:
+    """The password to send: the typed one, or the saved one when asked for.
+
+    409 when the saved password is asked for but missing or undecryptable.
+    """
+    if request.password or not request.use_saved_password:
+        return request.password
+    try:
+        password = await server_passwords.load_password(contact.public_key)
+    except server_passwords.SavedPasswordUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if password is None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"No password is saved for this {get_server_contact_label(contact)}.",
+        )
+    return password
+
+
+async def apply_remember_password(
+    contact: Contact, request: RepeaterLoginRequest, response: RepeaterLoginResponse
+) -> RepeaterLoginResponse:
+    """Save or forget a typed password as the request asks, after the login.
+
+    Only a confirmed login is saved, so a mistyped password never replaces a good one.
+    """
+    if not request.password or request.remember_password is None:
+        return response
+    if request.remember_password is False:
+        await server_passwords.forget_password(contact.public_key)
+        return response
+    if not response.authenticated:
+        return response.model_copy(
+            update={
+                "password_saved": False,
+                "password_note": "The login was not confirmed, so the password was not saved.",
+            }
+        )
+    try:
+        await server_passwords.save_password(contact.public_key, request.password)
+    except server_passwords.SavedPasswordUnavailable as exc:
+        return response.model_copy(update={"password_saved": False, "password_note": str(exc)})
+    return response.model_copy(update={"password_saved": True})
 
 
 def _login_rejected_message(label: str) -> str:

@@ -50,6 +50,7 @@ async def test_db():
         messages,
         push_subscriptions,
         raw_packets,
+        server_passwords,
         settings,
         telemetry_history,
     )
@@ -67,6 +68,7 @@ async def test_db():
         fanout_repo,
         telemetry_history,
         push_subscriptions,
+        server_passwords,
     ]
     originals = [(mod, mod.db) for mod in submodules]
 

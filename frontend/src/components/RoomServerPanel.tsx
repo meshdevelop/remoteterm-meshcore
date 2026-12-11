@@ -10,15 +10,17 @@ import type {
   Contact,
   PaneState,
   RepeaterAclResponse,
+  RepeaterLoginResponse,
   RepeaterLppTelemetryResponse,
   RepeaterStatusResponse,
+  ServerLoginCredentials,
 } from '../types';
 import { TelemetryPane } from './repeater/RepeaterTelemetryPane';
 import { AclPane } from './repeater/RepeaterAclPane';
 import { LppTelemetryPane } from './repeater/RepeaterLppTelemetryPane';
 import { ConsolePane } from './repeater/RepeaterConsolePane';
 import { RepeaterLogin } from './RepeaterLogin';
-import { useRememberedServerPassword } from '../hooks/useRememberedServerPassword';
+import { GUEST_LOGIN, useRememberedServerPassword } from '../hooks/useRememberedServerPassword';
 import {
   buildServerLoginAttemptFromError,
   buildServerLoginAttemptFromResponse,
@@ -165,12 +167,16 @@ export function RoomServerPanel({
 }: RoomServerPanelProps) {
   const {
     password,
-    storedPassword,
     setPassword,
     rememberPassword,
     setRememberPassword,
-    persistAfterLogin,
-    forgetPassword,
+    legacyPassword,
+    savedState,
+    savedDetail,
+    credentialsFor,
+    afterLogin,
+    clearTypedPassword,
+    forgetSavedPassword,
   } = useRememberedServerPassword('room', contact.public_key);
 
   const cached = useMemo(() => getCachedRoom(contact.public_key), [contact.public_key]);
@@ -260,8 +266,11 @@ export function RoomServerPanel({
   // own timeout. Add an abortable endpoint if that wait starts to bite.
   const loginAttemptRef = useRef(0);
   const performLogin = useCallback(
-    async (nextPassword: string, method: 'password' | 'blank') => {
-      if (loginLoading) return;
+    async (
+      credentials: ServerLoginCredentials,
+      method: 'password' | 'blank'
+    ): Promise<RepeaterLoginResponse | null> => {
+      if (loginLoading) return null;
 
       const attempt = ++loginAttemptRef.current;
       setLoginLoading(true);
@@ -270,22 +279,23 @@ export function RoomServerPanel({
       // land while we wait) count as confirmation below.
       const sentAt = Date.now();
       try {
-        const result = await api.roomLogin(contact.public_key, nextPassword);
-        if (attempt !== loginAttemptRef.current) return;
+        const result = await api.roomLogin(contact.public_key, credentials);
+        if (attempt !== loginAttemptRef.current) return null;
         const loginAttempt = buildServerLoginAttemptFromResponse(method, result, 'room server');
         setLastLoginAttempt({ ...loginAttempt, at: sentAt });
         if (!result.authenticated && result.status !== 'timeout') {
           // The room answered and said no: back to the form with its reason.
           setAuthenticated(false);
           setLoginError(loginAttempt.details ?? loginAttempt.summary);
-          return;
+          return result;
         }
         setAuthenticated(true);
         // A lost reply is the usual timeout on a busy mesh; remember the room
         // so a reload opens to chat instead of the login form.
         saveLastSync(contact.public_key, sentAt);
+        return result;
       } catch (err) {
-        if (attempt !== loginAttemptRef.current) return;
+        if (attempt !== loginAttemptRef.current) return null;
         const message = err instanceof Error ? err.message : 'Unknown error';
         setLastLoginAttempt({
           ...buildServerLoginAttemptFromError(method, message, 'room server'),
@@ -293,6 +303,7 @@ export function RoomServerPanel({
         });
         setAuthenticated(true);
         setLoginError(message);
+        return null;
       } finally {
         if (attempt === loginAttemptRef.current) setLoginLoading(false);
       }
@@ -308,25 +319,35 @@ export function RoomServerPanel({
 
   const handleLogin = useCallback(
     async (nextPassword: string) => {
-      await performLogin(nextPassword, 'password');
-      persistAfterLogin(nextPassword);
+      const credentials = credentialsFor(nextPassword);
+      const method = credentials === GUEST_LOGIN ? 'blank' : 'password';
+      afterLogin(credentials, await performLogin(credentials, method));
     },
-    [performLogin, persistAfterLogin]
+    [afterLogin, credentialsFor, performLogin]
   );
 
-  // Connect on open with the remembered password, or a blank login (how an
-  // existing member or guest gets in), at most once per AUTO_SYNC_INTERVAL_MS.
-  // The ref guards the mount and a room left at the login form this session
-  // (cancelled or refused) waits for the user: every login is mesh traffic.
+  // Connect on open with the saved password (or one still in this browser's old
+  // plain-text storage, which this login moves to the server), or a blank login
+  // (how an existing member or guest gets in), at most once per
+  // AUTO_SYNC_INTERVAL_MS. Waits until the backend said whether a password is
+  // saved. The ref guards the mount and a room left at the login form this
+  // session (cancelled or refused) waits for the user: every login is mesh traffic.
   const autoSyncFiredRef = useRef(false);
   useEffect(() => {
-    if (autoSyncFiredRef.current) return;
+    if (autoSyncFiredRef.current || savedState === 'loading') return;
     autoSyncFiredRef.current = true;
     if (cached && !cached.authenticated) return;
     const lastSync = loadLastSync(contact.public_key);
     if (lastSync !== null && Date.now() - lastSync < AUTO_SYNC_INTERVAL_MS) return;
-    void performLogin(storedPassword, storedPassword ? 'password' : 'blank');
-  }, [cached, contact.public_key, storedPassword, performLogin]);
+    const credentials: ServerLoginCredentials =
+      savedState === 'saved'
+        ? { password: '', use_saved_password: true }
+        : legacyPassword
+          ? { password: legacyPassword, remember_password: true }
+          : GUEST_LOGIN;
+    const method = credentials === GUEST_LOGIN ? 'blank' : 'password';
+    void performLogin(credentials, method).then((result) => afterLogin(credentials, result));
+  }, [afterLogin, cached, contact.public_key, legacyPassword, performLogin, savedState]);
 
   // Posts only reach logged-in members, so one arriving after an unconfirmed
   // attempt proves the login landed even though its reply did not.
@@ -344,18 +365,17 @@ export function RoomServerPanel({
   }, [contact.public_key, lastLoginAttempt, lastPostAt]);
 
   const handleLoginAsGuest = useCallback(async () => {
-    await performLogin('', 'blank');
-    persistAfterLogin('');
-  }, [performLogin, persistAfterLogin]);
+    await performLogin(GUEST_LOGIN, 'blank');
+  }, [performLogin]);
 
   // Return to the login form (e.g. after a mistyped password).
   const handleReenterPassword = useCallback(() => {
-    forgetPassword();
+    clearTypedPassword();
     saveLastSync(contact.public_key, null);
     setAuthenticated(false);
     setLoginError(null);
     setLastLoginAttempt(null);
-  }, [contact.public_key, forgetPassword]);
+  }, [contact.public_key, clearTypedPassword]);
 
   const handleConsoleCommand = useCallback(
     async (command: string) => {
@@ -439,6 +459,9 @@ export function RoomServerPanel({
             onRememberPasswordChange={setRememberPassword}
             onLogin={handleLogin}
             onLoginAsGuest={handleLoginAsGuest}
+            savedPassword={savedState}
+            savedPasswordDetail={savedDetail}
+            onForgetSavedPassword={() => void forgetSavedPassword()}
             description="Log in with the room password or use ACL/guest access to enter this room server"
             passwordPlaceholder="Room server password..."
             guestLabel="Login with Existing Access / Guest"
@@ -492,7 +515,7 @@ export function RoomServerPanel({
         type="button"
         className={iconButtonClass}
         disabled={loginLoading}
-        onClick={() => performLogin(password, password.trim() ? 'password' : 'blank')}
+        onClick={() => void handleLogin(password)}
         title="Sync now: re-login to ask the room server to resend recent messages"
         aria-label="Sync Now"
       >

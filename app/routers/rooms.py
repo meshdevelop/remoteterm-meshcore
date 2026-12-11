@@ -11,8 +11,10 @@ from app.models import (
 )
 from app.routers.contacts import _ensure_on_radio, _resolve_contact_or_404
 from app.routers.server_control import (
+    apply_remember_password,
     prepare_authenticated_contact_connection,
     require_server_capable_contact,
+    resolve_login_password,
 )
 from app.services.radio_runtime import radio_runtime as radio_manager
 
@@ -29,18 +31,20 @@ async def room_login(public_key: str, request: RepeaterLoginRequest) -> Repeater
     radio_manager.require_connected()
     contact = await _resolve_contact_or_404(public_key)
     _require_room(contact)
+    password = await resolve_login_password(contact, request)
 
     async with radio_manager.radio_operation(
         "room_login",
         pause_polling=True,
         suspend_auto_fetch=True,
     ) as mc:
-        return await prepare_authenticated_contact_connection(
+        response = await prepare_authenticated_contact_connection(
             mc,
             contact,
-            request.password,
+            password,
             label="room server",
         )
+    return await apply_remember_password(contact, request, response)
 
 
 @router.post("/{public_key}/room/status", response_model=RepeaterStatusResponse)

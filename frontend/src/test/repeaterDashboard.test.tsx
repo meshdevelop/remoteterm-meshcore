@@ -56,6 +56,10 @@ vi.mock('../hooks/useRepeaterDashboard', () => ({
 vi.mock('../api', () => ({
   api: {
     repeaterTelemetryHistory: vi.fn().mockResolvedValue([]),
+    getServerPasswordStatus: vi
+      .fn()
+      .mockResolvedValue({ saved: false, usable: false, detail: null }),
+    deleteServerPassword: vi.fn().mockResolvedValue({ saved: false, usable: false, detail: null }),
     setContactRoutingOverride: vi.fn().mockResolvedValue({ status: 'ok' }),
   },
 }));
@@ -246,6 +250,27 @@ describe('RepeaterDashboard', () => {
     render(<RepeaterDashboard {...defaultProps} />);
 
     expect(screen.getByText('Invalid password')).toBeInTheDocument();
+  });
+
+  it('logs in with the password saved on the server', async () => {
+    const { api } = await import('../api');
+    vi.mocked(api.getServerPasswordStatus).mockResolvedValueOnce({
+      saved: true,
+      usable: true,
+      detail: null,
+    });
+    vi.mocked(mockHook.login).mockResolvedValueOnce({
+      status: 'ok',
+      authenticated: true,
+      message: null,
+    });
+
+    render(<RepeaterDashboard {...defaultProps} />);
+    fireEvent.click(await screen.findByText('Login with Saved Password'));
+
+    await waitFor(() =>
+      expect(mockHook.login).toHaveBeenCalledWith({ password: '', use_saved_password: true })
+    );
   });
 
   it('returns to an empty login form when re-entering the password', () => {

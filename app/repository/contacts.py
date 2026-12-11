@@ -506,6 +506,11 @@ class ContactRepository:
         async with db.tx() as conn:
             async with conn.execute("DELETE FROM contacts WHERE public_key = ?", (normalized,)):
                 pass
+            # A saved repeater/room password goes with its contact.
+            async with conn.execute(
+                "DELETE FROM server_passwords WHERE public_key = ?", (normalized,)
+            ):
+                pass
 
     @staticmethod
     async def update_last_contacted(public_key: str, timestamp: int | None = None) -> None:

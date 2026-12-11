@@ -67,7 +67,7 @@ frontend/src/
 │   ├── usePushSubscription.ts      # Web Push subscription lifecycle, per-conversation filters
 │   ├── useFaviconBadge.ts          # Browser tab unread badge state
 │   ├── useEntranceSettled.ts       # Defers entrance animation work until layout settles
-│   └── useRememberedServerPassword.ts # Browser-local repeater/room password persistence
+│   └── useRememberedServerPassword.ts # Repeater/room login credentials: saved (encrypted) password on the server, session-only typed password, migration of old plain-text localStorage passwords
 ├── components/
 │   ├── AppShell.tsx            # App-shell layout: slots for status, sidebar, panes, modals; lazy-pane mount gating
 │   ├── ConversationPane.tsx    # Active conversation surface selection (map/raw/trace/repeater/room/chat/empty)

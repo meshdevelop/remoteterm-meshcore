@@ -631,6 +631,25 @@ export interface RepeaterLoginResponse {
   status: string;
   authenticated: boolean;
   message: string | null;
+  /** Outcome of remember_password=true; null/absent when not requested */
+  password_saved?: boolean | null;
+  password_note?: string | null;
+}
+
+/** Body of a repeater / room-server login. */
+export interface ServerLoginCredentials {
+  password: string;
+  /** Use the password saved on the server (only when `password` is empty) */
+  use_saved_password?: boolean;
+  /** Typed password: true saves it after a confirmed login, false forgets the saved one */
+  remember_password?: boolean | null;
+}
+
+/** Whether a password is saved on the server for a repeater / room server. */
+export interface ServerPasswordStatus {
+  saved: boolean;
+  usable: boolean;
+  detail: string | null;
 }
 
 export interface RepeaterStatusResponse {

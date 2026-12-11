@@ -23,10 +23,11 @@ pull requests, each section below is written so it can be used as the body of an
 | 9 | Home Assistant: per-channel counters, entities kept across restarts | counters opt-in; restart behaviour always | [→](#9-home-assistant) |
 | 10 | Queued/history messages coming back on the wrong channel | always on | [→](#10-queued-messages-on-the-wrong-channel) |
 | 11 | `meshcore://` contact link field in New Contact | always on | [→](#11-meshcore-contact-link-field) |
+| 12 | Repeater/room passwords saved encrypted on the server instead of in the browser | always on | [→](#12-saved-repeater-and-room-passwords) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
-With all settings at their defaults the fork behaves like upstream, apart from items 9 (restart behaviour), 10
-and 11.
+With all settings at their defaults the fork behaves like upstream, apart from items 9 (restart behaviour), 10,
+11 and 12.
 
 ### Fit with upstream's guiding principles
 
@@ -39,7 +40,7 @@ and 11.
 
 ### Notes for merging
 
-- **Migration numbers.** This fork uses migrations `_070` – `_078` for its own columns. Upstream's
+- **Migration numbers.** This fork uses migrations `_070` – `_078` and `_081` for its own columns and tables. Upstream's
   `_070_reach_settings` and `_071_summary_providers` were renumbered to `_079` and `_080` here (both are
   idempotent, so the order doesn't matter for existing databases). If upstream takes these changes, the fork's
   migrations need new numbers after upstream's latest one.
@@ -198,7 +199,8 @@ Filters drop messages silently, so the fork adds three ways to see what they cat
 
 - **Hidden-message counters.** One row per distinct hidden message (hash of text + sender timestamp), so
   echoes via other routes and historical re-decryption count once. The channel info pane shows a "Hidden by
-  filters" table (1h / 24h / 48h / 7d / all) once anything was hidden. Commits `f87be8f` · migration `_074`.
+  filters" table (1h / 24h / 7d / all) once anything was hidden, with its rows in the order the filters are
+  applied and a Total row that sums each column. Commits `f87be8f`, `27ad5ff` · migration `_074`.
 - **"Why was this kept?"** In the route dialog of an incoming channel message: the message id (click to copy)
   and a button that re-runs every filter on the stored message with the current settings and locations. It
   shows each filter's verdict, the earlier copy for a replay, and per route the hops with their located
@@ -237,6 +239,36 @@ The New Contact tab gets a field for pasting a link from a MeshCore contact QR c
 (`meshcore://contact/add?name=...&public_key=...&type=...`), which fills in name, public key and type. Invalid
 links and unsupported types show an inline error. Commit `1faf8e7`.
 
+## 12. Saved repeater and room passwords
+
+**Problem.** "Remember password" kept repeater and room-server passwords in plain text in the browser's local
+storage: readable by anyone with access to that browser profile, and only available in that one browser.
+
+**What it does.** Remembered passwords are stored on the server instead, in a `server_passwords` table, after a
+confirmed login. A login has to send the real password, so it can't be hashed; it is encrypted with PyNaCl's
+SecretBox (XSalsa20-Poly1305, already a dependency). The key is derived per contact from the radio's private key,
+which RemoteTerm reads from the companion at every connect and keeps in memory only:
+
+    key = BLAKE2b(contact public key, key = radio private key, person = "remoteterm-pw-v1")
+
+So a copy of the database, or a `SELECT` on it, reveals nothing without the radio. A password saved under
+another radio identity no longer decrypts; RemoteTerm says so and the next login with the password replaces it.
+
+- The password never goes back to the browser. The login form shows "A password is saved for this server" with
+  "Login with Saved Password" and "Forget saved password"; typing a password uses (and, with "Remember" ticked,
+  replaces) that one instead.
+- Room servers auto-login with the saved password.
+- Passwords remembered by older versions are moved from the browser to the server on the next confirmed login
+  and then deleted from local storage.
+- A saved password is deleted with its contact.
+- Anyone who can open RemoteTerm can *use* a saved password to log in (not read it). Enable the optional HTTP
+  Basic auth (`MESHCORE_BASIC_AUTH_USERNAME` / `MESHCORE_BASIC_AUTH_PASSWORD`) if others can reach the web UI.
+
+**API.** Login bodies gain `use_saved_password` and `remember_password`; responses gain `password_saved` /
+`password_note`. `GET` / `DELETE /contacts/{key}/server-password` report or forget a saved password.
+
+**Migration.** `_081`.
+
 ---
 
 ## Suggested upstream issues
@@ -253,5 +285,6 @@ order (later ones build on earlier ones):
 6. Geofence filter with map-imported repeater locations (sections 5, 6)
 7. Filter diagnostics: "Why was this kept?" and the filter shield (section 8)
 8. Home Assistant per-channel counters (section 9, first part)
+9. Saved repeater and room passwords (section 12) — independent of everything else
 
 Each issue can link to the relevant commits in this fork as a reference implementation.
