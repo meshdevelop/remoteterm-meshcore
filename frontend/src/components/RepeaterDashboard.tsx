@@ -54,6 +54,13 @@ interface RepeaterDashboardProps {
   onAutoLoginConsumed?: () => void;
 }
 
+// Repeaters already tried with the saved password in this page load.
+const savedPasswordAutoLoginTried = new Set<string>();
+
+export function resetSavedPasswordAutoLoginForTests() {
+  savedPasswordAutoLoginTried.clear();
+}
+
 export function RepeaterDashboard({
   conversation,
   contacts,
@@ -141,6 +148,18 @@ export function RepeaterDashboard({
     telemetryHistorySourceRef.current = 'live';
     setTelemetryHistory(liveHistory);
   }, [paneData.status?.telemetry_history]);
+
+  // Log in with the saved password once per repeater per page load. A refused or
+  // unanswered login leaves the form as it is: no retries, and navigating back
+  // doesn't try again (every login is mesh traffic). Panes are not loaded.
+  useEffect(() => {
+    if (loggedIn || loginLoading || autoLoginAndLoadAll) return;
+    if (savedState !== 'saved' || savedPasswordAutoLoginTried.has(conversation.id)) return;
+    savedPasswordAutoLoginTried.add(conversation.id);
+    void handleRepeaterLogin('');
+    // handleRepeaterLogin is recreated every render; the guards above make this run once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoLoginAndLoadAll, conversation.id, loggedIn, loginLoading, savedState]);
 
   // Command palette "ACL login + load all" auto-action
   const autoLoginConsumedRef = useRef(false);

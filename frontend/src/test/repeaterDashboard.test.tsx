@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { RepeaterDashboard } from '../components/RepeaterDashboard';
+import {
+  RepeaterDashboard,
+  resetSavedPasswordAutoLoginForTests,
+} from '../components/RepeaterDashboard';
 import type { UseRepeaterDashboardResult } from '../hooks/useRepeaterDashboard';
 import type { Contact, Conversation } from '../types';
 
@@ -148,6 +151,7 @@ function createDeferred<T>() {
 describe('RepeaterDashboard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetSavedPasswordAutoLoginForTests();
     // Reset mock hook state
     mockHook.loggedIn = false;
     mockHook.loginLoading = false;
@@ -260,25 +264,78 @@ describe('RepeaterDashboard', () => {
     expect(screen.getByText('Invalid password')).toBeInTheDocument();
   });
 
-  it('logs in with the password saved on the server', async () => {
+  async function mockSavedPassword(usable = true) {
     const { api } = await import('../api');
-    vi.mocked(api.getServerPasswordStatus).mockResolvedValueOnce({
+    vi.mocked(api.getServerPasswordStatus).mockResolvedValue({
       saved: true,
-      usable: true,
+      usable,
+      detail: usable ? null : 'different radio identity',
+    });
+    return api;
+  }
+
+  async function resetPasswordStatus() {
+    const { api } = await import('../api');
+    vi.mocked(api.getServerPasswordStatus).mockResolvedValue({
+      saved: false,
+      usable: false,
       detail: null,
     });
-    vi.mocked(mockHook.login).mockResolvedValueOnce({
-      status: 'ok',
-      authenticated: true,
-      message: null,
+  }
+
+  it('logs in once automatically with the saved password', async () => {
+    await mockSavedPassword();
+    vi.mocked(mockHook.login).mockResolvedValue({
+      status: 'error',
+      authenticated: false,
+      message: 'refused',
     });
 
-    render(<RepeaterDashboard {...defaultProps} />);
-    fireEvent.click(await screen.findByText('Login with Saved Password'));
-
+    const { unmount } = render(<RepeaterDashboard {...defaultProps} />);
     await waitFor(() =>
       expect(mockHook.login).toHaveBeenCalledWith({ password: '', use_saved_password: true })
     );
+    expect(mockHook.login).toHaveBeenCalledTimes(1);
+    expect(mockHook.loadAll).not.toHaveBeenCalled();
+
+    // No automatic retry after a failed login, also not after navigating back.
+    unmount();
+    render(<RepeaterDashboard {...defaultProps} />);
+    expect(await screen.findByText('Login with Saved Password')).toBeInTheDocument();
+    expect(mockHook.login).toHaveBeenCalledTimes(1);
+
+    // The button still works.
+    fireEvent.click(screen.getByText('Login with Saved Password'));
+    await waitFor(() => expect(mockHook.login).toHaveBeenCalledTimes(2));
+    await resetPasswordStatus();
+  });
+
+  it('does not log in automatically when already logged in', async () => {
+    await mockSavedPassword();
+    mockHook.loggedIn = true;
+
+    render(<RepeaterDashboard {...defaultProps} />);
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mockHook.login).not.toHaveBeenCalled();
+    await resetPasswordStatus();
+  });
+
+  it('does not log in automatically without a usable saved password', async () => {
+    await mockSavedPassword(false);
+
+    render(<RepeaterDashboard {...defaultProps} />);
+    expect(await screen.findByText('different radio identity')).toBeInTheDocument();
+
+    expect(mockHook.login).not.toHaveBeenCalled();
+    await resetPasswordStatus();
+  });
+
+  it('does not log in automatically when no password is saved', async () => {
+    render(<RepeaterDashboard {...defaultProps} />);
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mockHook.login).not.toHaveBeenCalled();
   });
 
   it('returns to an empty login form when re-entering the password', () => {

@@ -258,7 +258,8 @@ another radio identity no longer decrypts; RemoteTerm says so and the next login
 - The password never goes back to the browser. The login form shows "A password is saved for this server" with
   "Login with Saved Password" and "Forget saved password"; typing a password uses (and, with "Remember" ticked,
   replaces) that one instead.
-- Room servers auto-login with the saved password.
+- Room servers auto-login with the saved password. The repeater dashboard logs in with it once when it opens,
+  at most once per repeater per page load; a failed attempt is not repeated and no panes are loaded.
 - Passwords remembered by older versions are moved from the browser to the server on the next confirmed login
   and then deleted from local storage.
 - A saved password is deleted with its contact.
