@@ -75,10 +75,6 @@ export function SettingsSessionsSection({ className }: { className?: string }) {
   };
 
   const revoke = async (session: AuthSessionInfo) => {
-    if (session.current) {
-      await logOutHere();
-      return;
-    }
     setBusy(true);
     try {
       await api.revokeAuthSession(session.id);
@@ -166,15 +162,18 @@ export function SettingsSessionsSection({ className }: { className?: string }) {
                       {formatDate(session.created_at)} · expires {formatDate(session.expires_at)}
                     </div>
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void revoke(session)}
-                    disabled={busy}
-                    aria-label={`Log out ${describeUserAgent(session.user_agent)}`}
-                  >
-                    Log out
-                  </Button>
+                  {/* This browser logs out with the button above. */}
+                  {!session.current && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void revoke(session)}
+                      disabled={busy}
+                      aria-label={`Log out ${describeUserAgent(session.user_agent)}`}
+                    >
+                      Log out
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>
