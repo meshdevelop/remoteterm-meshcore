@@ -58,6 +58,8 @@ function RuleRow({
 }
 
 function Details({ data }: { data: RepeaterFilterDetailsResponse }) {
+  const hash = data.hash;
+  const geo = data.geo_stats;
   return (
     <div className="space-y-0.5">
       <KvRow
@@ -65,13 +67,26 @@ function Details({ data }: { data: RepeaterFilterDetailsResponse }) {
         value={data.min_hash_bytes == null ? <NoReply /> : `${data.min_hash_bytes} bytes`}
       />
       <KvRow
-        label="Saved airtime"
+        label="Hop limits"
         value={
-          data.saved_airtime_ms == null ? (
-            <NoReply />
-          ) : (
-            formatDuration(Math.round(data.saved_airtime_ms / 1000))
-          )
+          data.hop_limits.length === 0
+            ? (data.raw['filter hops'] ?? <NoReply />)
+            : typeList(data.hop_limits, (t) => String(t.limit))
+        }
+      />
+      <KvRow
+        label="1-byte path"
+        value={
+          hash
+            ? [
+                `1B ${hash.one_byte ?? '?'} · 2B ${hash.two_byte ?? '?'} · 3B ${hash.three_byte ?? '?'}`,
+                hash.top_types.length > 0
+                  ? `top: ${typeList(hash.top_types, (t) => String(t.count))}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' — ')
+            : (data.raw['filter stats hash'] ?? <NoReply />)
         }
       />
       <KvRow
@@ -92,11 +107,29 @@ function Details({ data }: { data: RepeaterFilterDetailsResponse }) {
               : typeList(data.rate_drops, (t) => String(t.count))
         }
       />
+      {geo && (
+        <KvRow
+          label="Geofence stats"
+          value={[
+            geo.active == null ? null : geo.active ? 'active' : 'inactive (no circle or list)',
+            geo.checked != null ? `checked ${geo.checked.toLocaleString()}` : null,
+            geo.judged != null ? `judged ${geo.judged.toLocaleString()}` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        />
+      )}
       {(data.geo_channels != null || data.geo_list != null) && (
         <>
           <KvRow label="Geofence channels" value={data.geo_channels ?? <NoReply />} />
           <KvRow label="Geofence list" value={data.geo_list ?? <NoReply />} />
         </>
+      )}
+      {data.loop_stats && data.loop_stats.top_types.length > 0 && (
+        <KvRow
+          label="Loop top types"
+          value={typeList(data.loop_stats.top_types, (t) => String(t.count))}
+        />
       )}
     </div>
   );
@@ -122,7 +155,6 @@ export function PacketFilterPane({
   const dryRun = data?.dry_run === true;
   const geo = data?.geo ?? null;
   const loop = data?.loop ?? null;
-  const hash = data?.hash ?? null;
   const totals = data?.totals ?? null;
 
   return (
@@ -156,6 +188,25 @@ export function PacketFilterPane({
             <OnOffBadge on={data.enabled} />
             {dryRun && <span className={cn(BADGE, 'bg-warning/15 text-warning')}>Dry run</span>}
           </div>
+          <div className="flex items-baseline justify-between gap-2 rounded-md bg-muted/50 px-2.5 py-1.5">
+            <span className="text-sm text-muted-foreground">
+              {dryRun ? 'Airtime that would be saved' : 'Airtime saved'}
+            </span>
+            <span
+              className="text-base font-semibold tabular-nums"
+              title={
+                data.saved_airtime_ms != null
+                  ? `${data.saved_airtime_ms.toLocaleString()} ms`
+                  : undefined
+              }
+            >
+              {data.saved_airtime_ms == null ? (
+                <NoReply />
+              ) : (
+                formatDuration(Math.round(data.saved_airtime_ms / 1000))
+              )}
+            </span>
+          </div>
           {dryRun && (
             <p className="text-xs text-muted-foreground">
               Dry run: nothing is actually dropped. The counts are packets that would have been
@@ -183,22 +234,7 @@ export function PacketFilterPane({
               />
               <RuleRow label="Rate limit" value={count(totals?.rate)} />
               <RuleRow label="Channel" value={count(totals?.channel)} />
-              <RuleRow
-                label="1-byte path"
-                value={count(hash?.blocked ?? totals?.hash)}
-                detail={
-                  hash
-                    ? [
-                        `1B ${hash.one_byte ?? '?'} · 2B ${hash.two_byte ?? '?'} · 3B ${hash.three_byte ?? '?'}`,
-                        hash.top_types.length > 0
-                          ? `top: ${typeList(hash.top_types, (t) => String(t.count))}`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' — ')
-                    : undefined
-                }
-              />
+              <RuleRow label="1-byte path" value={count(totals?.hash)} />
               <RuleRow label="Malformed" value={count(totals?.malformed)} />
               {geo && (
                 <RuleRow
@@ -207,7 +243,6 @@ export function PacketFilterPane({
                   detail={
                     <span className="inline-flex flex-wrap items-center gap-x-1.5">
                       <OnOffBadge on={geo.enabled} />
-                      {geo.active === false && <span>inactive</span>}
                       {geo.judged != null && <span>of {geo.judged.toLocaleString()} judged</span>}
                       {geo.radius_km != null && (
                         <span>
@@ -234,24 +269,11 @@ export function PacketFilterPane({
                 <RuleRow
                   label="Loop"
                   value={count(loop.dropped)}
-                  detail={
-                    <span className="inline-flex flex-wrap items-center gap-x-1.5">
-                      <OnOffBadge on={loop.enabled} />
-                      {loop.top_types.length > 0 && (
-                        <span>top: {typeList(loop.top_types, (t) => String(t.count))}</span>
-                      )}
-                    </span>
-                  }
+                  detail={<OnOffBadge on={loop.enabled} />}
                 />
               )}
             </tbody>
           </table>
-
-          {data.hop_limits.length > 0 && (
-            <p className="text-xs text-muted-foreground">
-              Hop limits: {typeList(data.hop_limits, (t) => String(t.limit))}
-            </p>
-          )}
 
           {data.truncated.length > 0 && (
             <p className="text-xs text-warning">

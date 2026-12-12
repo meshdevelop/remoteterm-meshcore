@@ -20,15 +20,8 @@ const shed: RepeaterFilterResponse = {
   enabled: true,
   dry_run: true,
   totals: { hops: 50, rate: 0, channel: 0, hash: 7, malformed: 0 },
-  hop_limits: [t(0, 'REQ', { limit: 8 }), t(5, 'GRP_TXT', { limit: 16 })],
+  saved_airtime_ms: 52310,
   hop_drops: [t(0, 'REQ', { count: 32, limit: 8 }), t(2, 'TXT_MSG', { count: 9, limit: 8 })],
-  hash: {
-    blocked: 7,
-    one_byte: 7,
-    two_byte: 0,
-    three_byte: 0,
-    top_types: [t(5, 'GRP_TXT', { count: 5 })],
-  },
   fork_available: true,
   geo: {
     enabled: true,
@@ -37,12 +30,12 @@ const shed: RepeaterFilterResponse = {
     radius_km: 15,
     list_size: 6071,
     channels: 'Public',
-    active: true,
-    checked: 6,
+    active: null,
+    checked: null,
     judged: 6,
     dropped: 4,
   },
-  loop: { enabled: true, dropped: 3, top_types: [t(5, 'GRP_TXT', { count: 3 })] },
+  loop: { enabled: true, dropped: 3, top_types: [] },
   raw: { filter: 'Filter on: Blocked [ Hops: 50 ] (dry-run)' },
   truncated: [],
 };
@@ -81,6 +74,8 @@ describe('PacketFilterPane', () => {
     renderPane(shed);
 
     expect(screen.getByText('Dry run')).toBeInTheDocument();
+    expect(screen.getByText('Airtime that would be saved')).toBeInTheDocument();
+    expect(screen.getByTitle('52,310 ms')).toHaveTextContent('52s');
     expect(screen.getByText('Would drop')).toBeInTheDocument();
     expect(within(row('Hop limit')).getByText('50')).toBeInTheDocument();
     expect(within(row('Hop limit')).getByText(/REQ 32 \(max 8\)/)).toBeInTheDocument();
@@ -89,7 +84,6 @@ describe('PacketFilterPane', () => {
     expect(within(row('Geofence')).getByText('of 6 judged')).toBeInTheDocument();
     expect(within(row('Geofence')).getByText(/15 km around 52\.37, 4\.9$/)).toBeInTheDocument();
     expect(within(row('Loop')).getByText('3')).toBeInTheDocument();
-    expect(screen.getByText(/Hop limits: REQ 8 · GRP_TXT 16/)).toBeInTheDocument();
     // No total: one packet can be counted by several rules.
     expect(screen.queryByText('Total')).not.toBeInTheDocument();
   });
@@ -97,6 +91,7 @@ describe('PacketFilterPane', () => {
   it('says Dropped when dry run is off', () => {
     renderPane({ ...shed, dry_run: false });
     expect(screen.queryByText('Dry run')).not.toBeInTheDocument();
+    expect(screen.getByText('Airtime saved')).toBeInTheDocument();
     expect(screen.getByText('Dropped')).toBeInTheDocument();
   });
 
@@ -113,8 +108,9 @@ describe('PacketFilterPane', () => {
   });
 
   it('shows no reply for missing values', () => {
-    renderPane({ ...shed, totals: null, hash: null });
+    renderPane({ ...shed, totals: null, saved_airtime_ms: null });
     expect(within(row('Rate limit')).getByText('no reply')).toBeInTheDocument();
+    expect(screen.getAllByText('no reply').length).toBeGreaterThan(5);
   });
 
   it('explains unsupported firmware and missing replies', () => {
@@ -142,10 +138,30 @@ describe('PacketFilterPane', () => {
   it('renders the details', () => {
     renderPane(shed, {
       min_hash_bytes: 2,
+      hop_limits: [t(0, 'REQ', { limit: 8 }), t(5, 'GRP_TXT', { limit: 32 })],
+      hash: {
+        blocked: 82,
+        one_byte: 82,
+        two_byte: 0,
+        three_byte: 0,
+        top_types: [t(5, 'GRP_TXT', { count: 66 })],
+      },
       rate_limits: [t(5, 'GRP_TXT', { limit: 20, secs: 60, soft: '0' })],
       rate_drops: [],
       rate_drops_none: true,
-      saved_airtime_ms: 52310,
+      geo_stats: {
+        enabled: null,
+        lat: null,
+        lon: null,
+        radius_km: null,
+        list_size: 6071,
+        channels: null,
+        active: true,
+        checked: 1061,
+        judged: 1061,
+        dropped: 573,
+      },
+      loop_stats: { enabled: true, dropped: 114, top_types: [t(5, 'GRP_TXT', { count: 114 })] },
       geo_channels: 'Public',
       geo_list: 'list 6071, built 2026-12-10 14:39Z, checked 6m ago, unchanged',
       raw: {},
@@ -153,7 +169,10 @@ describe('PacketFilterPane', () => {
     });
 
     expect(screen.getByText('2 bytes')).toBeInTheDocument();
-    expect(screen.getByText('52s')).toBeInTheDocument();
+    expect(screen.getByText('REQ 8 · GRP_TXT 32')).toBeInTheDocument();
+    expect(screen.getByText('1B 82 · 2B 0 · 3B 0 — top: GRP_TXT 66')).toBeInTheDocument();
+    expect(screen.getByText('active · checked 1,061 · judged 1,061')).toBeInTheDocument();
+    expect(screen.getByText('GRP_TXT 114')).toBeInTheDocument();
     expect(screen.getByText('GRP_TXT 20/60s')).toBeInTheDocument();
     expect(screen.getByText('none')).toBeInTheDocument();
     expect(screen.getByText('Refresh details')).toBeInTheDocument();

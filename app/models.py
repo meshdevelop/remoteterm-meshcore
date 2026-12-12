@@ -864,15 +864,16 @@ class RepeaterFilterResponse(BaseModel):
         default=None, description="Dry run: counts are packets that would have been dropped"
     )
     totals: FilterTotals | None = None
-    hop_limits: list[FilterTypeCount] = Field(default_factory=list)
+    saved_airtime_ms: int | None = Field(
+        default=None, description="Airtime saved by not forwarding (0 when none yet)"
+    )
     hop_drops: list[FilterTypeCount] = Field(default_factory=list)
-    hash: FilterHashStats | None = None
     fork_available: bool | None = Field(
         default=None,
         description="Geofence/loop commands exist (fork firmware); None when unknown",
     )
-    geo: FilterGeoState | None = None
-    loop: FilterLoopState | None = None
+    geo: FilterGeoState | None = Field(default=None, description="From `filter geo`")
+    loop: FilterLoopState | None = Field(default=None, description="From `filter loop`")
     raw: dict[str, str | None] = Field(default_factory=dict)
     truncated: list[str] = Field(
         default_factory=list, description="Commands whose reply was cut off (ends in `..`)"
@@ -880,13 +881,16 @@ class RepeaterFilterResponse(BaseModel):
 
 
 class RepeaterFilterDetailsResponse(BaseModel):
-    """On-demand filter details (`filter hash`, rate rules, saved airtime, geofence list)."""
+    """On-demand filter details: limits, per-rule breakdowns and fork statistics."""
 
     min_hash_bytes: int | None = None
+    hop_limits: list[FilterTypeCount] = Field(default_factory=list)
+    hash: FilterHashStats | None = None
     rate_limits: list[FilterTypeCount] = Field(default_factory=list)
     rate_drops: list[FilterTypeCount] = Field(default_factory=list)
     rate_drops_none: bool = Field(default=False, description="Repeater reported no rate drops")
-    saved_airtime_ms: int | None = None
+    geo_stats: FilterGeoState | None = Field(default=None, description="From `filter stats geo`")
+    loop_stats: FilterLoopState | None = Field(default=None, description="From `filter stats loop`")
     geo_channels: str | None = None
     geo_list: str | None = Field(default=None, description="Geofence list status as sent")
     raw: dict[str, str | None] = Field(default_factory=dict)

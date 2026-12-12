@@ -277,14 +277,14 @@ another radio identity no longer decrypts; RemoteTerm says so and the next login
 1-byte paths, malformed packets, ...), and this fork's firmware adds a geofence and a loop check. Their
 counters were only visible by typing `filter` commands in the console.
 
-**What it does.** A "Packet Filter" pane in the repeater dashboard shows, per rule, how many packets were dropped
-since boot (or would have been, under dry run), with per-type details, and the geofence and loop check on the
-fork's firmware.
+**What it does.** A "Packet Filter" pane in the repeater dashboard shows the airtime the filter saved and, per
+rule, how many packets were dropped since boot (or would have been, under dry run), including the geofence and
+loop check on the fork's firmware.
 
 - Fetched over the mesh like the other panes, with a fixed set of read-only `filter` commands (admin login).
   `filter` goes first; on other firmware the pane stops there and says so, so other repeaters cost one request.
-- Load All fetches the basic set (8 commands); "More details" fetches hash size, rate rules, saved airtime and
-  the geofence list on demand.
+- Load All fetches the basic set (5 commands: `filter`, `filter stats air`, `filter stats hops`, `filter geo`,
+  `filter loop`); "More details" fetches limits, per-rule breakdowns and the geofence/loop statistics on demand.
 - Replies are parsed leniently; unmatched replies are shown raw, cut-off replies are flagged, and a missing reply
   shows "no reply" for that row only.
 - There is no total row: under dry run one packet can be counted by several rules.

@@ -383,7 +383,7 @@ async def repeater_filter_status(public_key: str) -> RepeaterFilterResponse:
 
 @router.post("/{public_key}/repeater/filter-details", response_model=RepeaterFilterDetailsResponse)
 async def repeater_filter_details(public_key: str) -> RepeaterFilterDetailsResponse:
-    """On-demand packet filter details: hash size, rate rules, saved airtime, geofence list."""
+    """On-demand packet filter details: limits, per-rule breakdowns, fork statistics."""
     radio_manager.require_connected()
     contact = await _resolve_contact_or_404(public_key)
     _require_repeater(contact)

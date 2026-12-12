@@ -806,9 +806,9 @@ export interface RepeaterFilterResponse {
   enabled: boolean | null;
   dry_run: boolean | null;
   totals: FilterTotals | null;
-  hop_limits: FilterTypeCount[];
+  /** Airtime saved by not forwarding; 0 when none yet */
+  saved_airtime_ms: number | null;
   hop_drops: FilterTypeCount[];
-  hash: FilterHashStats | null;
   /** Geofence/loop commands exist (fork firmware); null when unknown */
   fork_available: boolean | null;
   geo: FilterGeoState | null;
@@ -819,10 +819,13 @@ export interface RepeaterFilterResponse {
 
 export interface RepeaterFilterDetailsResponse {
   min_hash_bytes: number | null;
+  hop_limits: FilterTypeCount[];
+  hash: FilterHashStats | null;
   rate_limits: FilterTypeCount[];
   rate_drops: FilterTypeCount[];
   rate_drops_none: boolean;
-  saved_airtime_ms: number | null;
+  geo_stats: FilterGeoState | null;
+  loop_stats: FilterLoopState | null;
   geo_channels: string | null;
   geo_list: string | null;
   raw: Record<string, string | null>;

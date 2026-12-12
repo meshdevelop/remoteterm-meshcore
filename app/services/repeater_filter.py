@@ -32,20 +32,20 @@ from app.models import (
 # decides whether the rest is sent (see FILTER_PROBE).
 FILTER_PROBE: tuple[str, str] = ("filter", "filter")
 FILTER_BASIC_COMMANDS: list[tuple[str, str]] = [
-    ("filter hops", "filter hops"),
+    ("filter stats air", "filter stats air"),
+    ("filter stats hops", "filter stats hops"),
     ("filter geo", "filter geo"),
     ("filter loop", "filter loop"),
-    ("filter stats hash", "filter stats hash"),
-    ("filter stats hops", "filter stats hops"),
-    ("filter stats geo", "filter stats geo"),
-    ("filter stats loop", "filter stats loop"),
 ]
 # Fetched only when the user asks for more details.
 FILTER_DETAIL_COMMANDS: list[tuple[str, str]] = [
     ("filter hash", "filter hash"),
+    ("filter hops", "filter hops"),
+    ("filter stats hash", "filter stats hash"),
     ("filter rate", "filter rate"),
     ("filter stats rate", "filter stats rate"),
-    ("filter stats air", "filter stats air"),
+    ("filter stats geo", "filter stats geo"),
+    ("filter stats loop", "filter stats loop"),
     ("filter geo channel", "filter geo channel"),
     ("filter geo list", "filter geo list"),
 ]
@@ -249,6 +249,16 @@ def parse_loop(status_reply: str | None, stats_reply: str | None) -> FilterLoopS
     return loop if matched else None
 
 
+def parse_saved_airtime(reply: str | None) -> int | None:
+    """`Filter: saved airtime 52310 ms (52s)` → 52310; `no airtime saved yet` → 0."""
+    text = _clean(reply) or ""
+    if air := re.search(r"saved airtime (\d+) ms", text):
+        return int(air[1])
+    if "no airtime saved" in text.lower():
+        return 0
+    return None
+
+
 def build_filter_response(raw: dict[str, str | None]) -> RepeaterFilterResponse:
     """Parse the replies of FILTER_PROBE (+ FILTER_BASIC_COMMANDS when sent)."""
     cleaned = {cmd: _clean(reply) for cmd, reply in raw.items()}
@@ -271,16 +281,11 @@ def build_filter_response(raw: dict[str, str | None]) -> RepeaterFilterResponse:
         enabled=enabled,
         dry_run=dry_run,
         totals=totals,
-        hop_limits=parse_hop_limits(raw.get("filter hops")),
+        saved_airtime_ms=parse_saved_airtime(raw.get("filter stats air")),
         hop_drops=parse_hop_drops(raw.get("filter stats hops")),
-        hash=parse_hash_stats(raw.get("filter stats hash")),
         fork_available=fork_available,
-        geo=None
-        if fork_available is False
-        else parse_geo(raw.get("filter geo"), raw.get("filter stats geo")),
-        loop=None
-        if fork_available is False
-        else parse_loop(raw.get("filter loop"), raw.get("filter stats loop")),
+        geo=None if fork_available is False else parse_geo(raw.get("filter geo"), None),
+        loop=None if fork_available is False else parse_loop(raw.get("filter loop"), None),
         raw=cleaned,
         truncated=truncated,
     )
@@ -317,23 +322,18 @@ def build_filter_details(raw: dict[str, str | None]) -> RepeaterFilterDetailsRes
     cleaned = {cmd: _clean(reply) for cmd, reply in raw.items()}
     hash_reply = cleaned.get("filter hash") or ""
     min_hash = re.search(r"minimal (\d+) bytes?", hash_reply)
-    air_reply = cleaned.get("filter stats air") or ""
-    air = re.search(r"saved airtime (\d+) ms", air_reply)
-    if air:
-        saved_airtime_ms: int | None = int(air[1])
-    elif "no airtime saved" in air_reply.lower():
-        saved_airtime_ms = 0
-    else:
-        saved_airtime_ms = None
     channels = re.match(r"^Geo: channels (.+)$", cleaned.get("filter geo channel") or "")
     geo_list = re.match(r"^Geo: (list .+)$", cleaned.get("filter geo list") or "")
 
     return RepeaterFilterDetailsResponse(
         min_hash_bytes=_int(min_hash[1]) if min_hash else None,
+        hop_limits=parse_hop_limits(raw.get("filter hops")),
+        hash=parse_hash_stats(raw.get("filter stats hash")),
         rate_limits=parse_rate_limits(raw.get("filter rate")),
         rate_drops=parse_rate_drops(raw.get("filter stats rate")),
         rate_drops_none="no rate drops" in (cleaned.get("filter stats rate") or "").lower(),
-        saved_airtime_ms=saved_airtime_ms,
+        geo_stats=parse_geo(None, raw.get("filter stats geo")),
+        loop_stats=parse_loop(None, raw.get("filter stats loop")),
         geo_channels=channels[1].strip() if channels else None,
         geo_list=geo_list[1].strip() if geo_list else None,
         raw=cleaned,
