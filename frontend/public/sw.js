@@ -1,4 +1,4 @@
-/* Service worker for PWA installability and Web Push notifications. */
+/* Service worker for Web Push notifications. */
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -8,9 +8,12 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-// No-op fetch handler — required for PWA installability criteria.
-// We don't cache anything; the app always fetches from the network.
-self.addEventListener("fetch", () => {});
+// Deliberately no "fetch" handler, not even a no-op one. With one, page loads
+// go through the service worker, and with HTTP Basic auth enabled a browser
+// restart then shows the bare 401 body ({"detail": "Unauthorized"}) instead of
+// the login dialog, so saved credentials are never offered either (seen in
+// Safari; Firefox has the same issue). Push and notification clicks don't need
+// it, and browsers no longer require it for installing the app.
 
 self.addEventListener("push", (event) => {
   let data = {};
