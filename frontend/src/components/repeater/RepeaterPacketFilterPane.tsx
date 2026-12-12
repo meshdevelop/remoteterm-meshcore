@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
-import { Button } from '../ui/button';
-import { RepeaterPane, NotFetched, KvRow, formatDuration } from './repeaterPaneShared';
+import { Separator } from '../ui/separator';
+import { RepeaterPane, RefreshIcon, NotFetched, KvRow, formatDuration } from './repeaterPaneShared';
 import type {
   FilterTypeCount,
   PaneState,
@@ -281,36 +281,47 @@ export function PacketFilterPane({
             </p>
           )}
 
-          <div className="border-t border-border pt-2 space-y-2">
-            {details && <Details data={details} />}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onLoadDetails}
-              disabled={disabled || detailsState.loading}
-            >
-              {detailsState.loading
-                ? 'Fetching details...'
-                : details
-                  ? 'Refresh details'
-                  : 'More details'}
-            </Button>
-            {detailsState.error && <p className="text-xs text-destructive">{detailsState.error}</p>}
-          </div>
-
-          <details className="text-xs">
-            <summary className="cursor-pointer text-muted-foreground hover:text-primary transition-colors">
-              Raw replies
-            </summary>
-            <div className="mt-1 space-y-1 font-mono">
-              {Object.entries({ ...data.raw, ...(details?.raw ?? {}) }).map(([cmd, reply]) => (
-                <div key={cmd}>
-                  <div className="text-muted-foreground">{cmd}</div>
-                  <div className="whitespace-pre-wrap break-all pl-2">{reply ?? '(no reply)'}</div>
-                </div>
-              ))}
+          {/* Details sub-section, fetched on demand like Advert Intervals */}
+          <div>
+            <Separator className="my-2" />
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-medium text-muted-foreground">
+                Packet Filter details
+              </span>
+              <button
+                type="button"
+                onClick={onLoadDetails}
+                disabled={disabled || detailsState.loading}
+                className={cn(
+                  'p-1 rounded transition-colors disabled:opacity-50',
+                  disabled || detailsState.loading
+                    ? 'text-muted-foreground'
+                    : 'text-success hover:bg-accent hover:text-success'
+                )}
+                title="Refresh Packet Filter details"
+                aria-label="Refresh Packet Filter details"
+              >
+                <RefreshIcon
+                  className={cn(
+                    'w-3 h-3',
+                    detailsState.loading && 'animate-spin [animation-direction:reverse]'
+                  )}
+                />
+              </button>
             </div>
-          </details>
+            {detailsState.error && (
+              <p className="text-xs text-destructive mb-1">{detailsState.error}</p>
+            )}
+            {detailsState.loading ? (
+              <p className="text-sm text-muted-foreground italic">
+                Fetching{detailsState.attempt > 1 ? ` (attempt ${detailsState.attempt}/3)` : ''}...
+              </p>
+            ) : !details ? (
+              <NotFetched />
+            ) : (
+              <Details data={details} />
+            )}
+          </div>
         </div>
       )}
     </RepeaterPane>

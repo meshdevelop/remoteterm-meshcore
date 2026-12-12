@@ -129,9 +129,18 @@ describe('PacketFilterPane', () => {
     expect(screen.getByText('Cut off by the repeater: filter stats hops')).toBeInTheDocument();
   });
 
-  it('loads and shows details on demand', () => {
+  it('shows the details sub-section as not fetched, without extra buttons', () => {
+    renderPane(shed);
+
+    expect(screen.getByText('Packet Filter details')).toBeInTheDocument();
+    expect(screen.getByText('<not fetched>')).toBeInTheDocument();
+    expect(screen.queryByText('More details')).not.toBeInTheDocument();
+    expect(screen.queryByText('Raw replies')).not.toBeInTheDocument();
+  });
+
+  it('fetches the details with the refresh icon', () => {
     const onLoad = renderPane(shed);
-    fireEvent.click(screen.getByText('More details'));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Packet Filter details' }));
     expect(onLoad).toHaveBeenCalledTimes(1);
   });
 
@@ -175,6 +184,6 @@ describe('PacketFilterPane', () => {
     expect(screen.getByText('GRP_TXT 114')).toBeInTheDocument();
     expect(screen.getByText('GRP_TXT 20/60s')).toBeInTheDocument();
     expect(screen.getByText('none')).toBeInTheDocument();
-    expect(screen.getByText('Refresh details')).toBeInTheDocument();
+    expect(screen.queryByText('<not fetched>')).not.toBeInTheDocument();
   });
 });

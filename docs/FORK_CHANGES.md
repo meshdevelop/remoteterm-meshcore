@@ -286,7 +286,8 @@ loop check on the fork's firmware.
 - Fetched over the mesh like the other panes, with a fixed set of read-only `filter` commands (admin login).
   `filter` goes first; on other firmware the pane stops there and says so, so other repeaters cost one request.
 - Load All fetches the basic set (5 commands: `filter`, `filter stats air`, `filter stats hops`, `filter geo`,
-  `filter loop`); "More details" fetches limits, per-rule breakdowns and the geofence/loop statistics on demand.
+  `filter loop`); the "Packet Filter details" sub-section (own refresh icon, like Advert Intervals) fetches limits, per-rule
+  breakdowns and the geofence/loop statistics on demand.
 - Replies are parsed leniently; unmatched replies are shown raw, cut-off replies are flagged, and a missing reply
   shows "no reply" for that row only.
 - There is no total row: under dry run one packet can be counted by several rules.
