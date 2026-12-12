@@ -703,6 +703,8 @@ export interface RepeaterRadioSettingsResponse {
   duty_cycle_limit: string | null;
   repeat_enabled: string | null;
   flood_max: string | null;
+  /** LNA (LoRa FEM RX gain): "on" / "off"; null on boards without a switchable LNA */
+  lna?: string | null;
 }
 
 export interface RepeaterAdvertIntervalsResponse {

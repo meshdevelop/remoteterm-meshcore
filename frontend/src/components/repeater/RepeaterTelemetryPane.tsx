@@ -23,11 +23,14 @@ export function TelemetryPane({
   state,
   onRefresh,
   disabled,
+  lna,
 }: {
   data: RepeaterStatusResponse | null;
   state: PaneState;
   onRefresh: () => void;
   disabled?: boolean;
+  /** "on" / "off" from Radio Settings; shown next to the noise floor when known */
+  lna?: string | null;
 }) {
   const txPct = data ? formatAirtimePercent(data.airtime_seconds, data.uptime_seconds) : null;
   const rxPct = data ? formatAirtimePercent(data.rx_airtime_seconds, data.uptime_seconds) : null;
@@ -61,7 +64,15 @@ export function TelemetryPane({
             }
           />
           <Separator className="my-1" />
-          <KvRow label="Noise Floor" value={`${data.noise_floor_dbm} dBm`} />
+          <KvRow
+            label="Noise Floor"
+            value={
+              <>
+                {`${data.noise_floor_dbm} dBm`}
+                {lna != null && <Secondary>(LNA {lna})</Secondary>}
+              </>
+            }
+          />
           <KvRow label="Last RSSI" value={`${data.last_rssi_dbm} dBm`} />
           <KvRow label="Last SNR" value={`${data.last_snr_db.toFixed(1)} dB`} />
           <Separator className="my-1" />

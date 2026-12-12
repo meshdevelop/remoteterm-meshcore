@@ -737,6 +737,13 @@ class RepeaterRadioSettingsResponse(BaseModel):
     )
     repeat_enabled: str | None = Field(default=None, description="Repeat mode enabled")
     flood_max: str | None = Field(default=None, description="Max flood hops")
+    lna: str | None = Field(
+        default=None,
+        description=(
+            "LoRa FEM RX gain (LNA) from `get radio.fem.rxgain`: 'on' or 'off'; None on "
+            "boards without a switchable LNA, older firmware, or no reply"
+        ),
+    )
 
 
 class RepeaterAdvertIntervalsResponse(BaseModel):

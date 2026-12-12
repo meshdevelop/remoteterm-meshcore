@@ -1318,17 +1318,37 @@ class TestRepeaterAcl:
         assert response.acl == []
 
 
+class TestNormalizeLnaReply:
+    @pytest.mark.parametrize(
+        "reply,expected",
+        [
+            ("on", "on"),
+            ("off", "off"),
+            (" ON ", "on"),
+            ("Error: unsupported", None),
+            ("Unknown command", None),
+            ("??: radio.fem.rxgain", None),
+            (None, None),
+        ],
+    )
+    def test_normalize(self, reply, expected):
+        from app.routers.repeaters import normalize_lna_reply
+
+        assert normalize_lna_reply(reply) == expected
+
+
 class TestRepeaterRadioSettings:
     @pytest.mark.asyncio
     async def test_full_success(self, test_db):
         mc = _mock_mc()
         await _insert_contact(KEY_A, name="Repeater", contact_type=2)
 
-        # Build responses for all 7 commands
+        # Build responses for all 8 commands
         responses = [
             "v2.1.0",  # ver
             "915.0,250,7,5",  # get radio
             "20",  # get tx
+            "on",  # get radio.fem.rxgain
             "0",  # get af
             "100.0%",  # get dutycycle (af=0 -> 100/(0+1) = 100.0%)
             "1",  # get repeat
@@ -1357,6 +1377,7 @@ class TestRepeaterRadioSettings:
         assert response.duty_cycle_limit == "100.0%"
         assert response.repeat_enabled == "1"
         assert response.flood_max == "3"
+        assert response.lna == "on"
 
     @pytest.mark.asyncio
     async def test_dutycycle_unsupported_on_old_firmware(self, test_db):
@@ -1368,6 +1389,7 @@ class TestRepeaterRadioSettings:
             "v1.14.0",  # ver
             "915.0,250,7,5",  # get radio
             "20",  # get tx
+            "Error: unsupported",  # get radio.fem.rxgain (board without LNA)
             "3",  # get af
             "??: dutycycle",  # get dutycycle — unknown-config fallthrough on old fw
             "1",  # get repeat
@@ -1391,6 +1413,7 @@ class TestRepeaterRadioSettings:
 
         assert response.airtime_factor == "3"
         assert response.duty_cycle_limit is None
+        assert response.lna is None
 
     @pytest.mark.asyncio
     async def test_partial_failure(self, test_db):
@@ -1406,9 +1429,9 @@ class TestRepeaterRadioSettings:
         mc.commands.get_msg = AsyncMock(side_effect=[first_response] + [no_msgs] * 50)
 
         # Provide clock ticks: first command succeeds quickly, others expire.
-        # 6 commands follow the initial success (ver), so 6 expiry windows.
+        # 7 commands follow the initial success (ver), so 7 expiry windows.
         clock_ticks = [0.0, 0.1]  # First fetch succeeds
-        for i in range(6):
+        for i in range(7):
             base = 100.0 * (i + 1)
             clock_ticks.extend([base, base + 5.0, base + 11.0])
 
@@ -1423,6 +1446,7 @@ class TestRepeaterRadioSettings:
         assert response.firmware_version == "v2.0.0"
         assert response.radio is None
         assert response.tx_power is None
+        assert response.lna is None
 
     @pytest.mark.asyncio
     async def test_400_not_repeater(self, test_db):

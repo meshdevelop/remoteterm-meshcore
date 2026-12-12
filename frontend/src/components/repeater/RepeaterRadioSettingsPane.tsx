@@ -73,6 +73,8 @@ export function RadioSettingsPane({
             value={<span title={formattedRadio.raw ?? undefined}>{formattedRadio.display}</span>}
           />
           <KvRow label="TX Power" value={data.tx_power != null ? `${data.tx_power} dBm` : '—'} />
+          {/* Only boards with a switchable LNA report it. */}
+          {data.lna != null && <KvRow label="LNA" value={data.lna} />}
           <KvRow label="Airtime Factor" value={data.airtime_factor ?? '—'} />
           {/* Duty cycle limit is firmware >= 1.15 only; omit the row entirely on
               older nodes rather than showing an empty placeholder. */}

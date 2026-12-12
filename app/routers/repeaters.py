@@ -408,6 +408,7 @@ async def repeater_radio_settings(public_key: str) -> RepeaterRadioSettingsRespo
             ("ver", "firmware_version"),
             ("get radio", "radio"),
             ("get tx", "tx_power"),
+            ("get radio.fem.rxgain", "lna"),
             ("get af", "airtime_factor"),
             ("get dutycycle", "duty_cycle_limit"),
             ("get repeat", "repeat_enabled"),
@@ -423,7 +424,21 @@ async def repeater_radio_settings(public_key: str) -> RepeaterRadioSettingsRespo
         dc = dc.strip()
         if dc.startswith("??") or dc.lower().startswith("error"):
             results["duty_cycle_limit"] = None
+    results["lna"] = normalize_lna_reply(results.get("lna"))
     return RepeaterRadioSettingsResponse(**results)
+
+
+def normalize_lna_reply(reply: str | None) -> str | None:
+    """`get radio.fem.rxgain` → "on" / "off"; None for boards without a switchable LNA.
+
+    Boards with an LNA the firmware can switch (e.g. Heltec V4) reply "on"/"off"; others
+    reply "Error: unsupported", and firmware without the command "Unknown command" or
+    "??: ...". All of those, and a missing reply, mean: don't show it.
+    """
+    if reply is None:
+        return None
+    value = reply.strip().lower()
+    return value if value in ("on", "off") else None
 
 
 @router.post(

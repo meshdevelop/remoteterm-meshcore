@@ -377,6 +377,7 @@ export function RepeaterDashboard({
                 />
                 <TelemetryPane
                   data={paneData.status}
+                  lna={paneData.radioSettings?.lna}
                   state={paneStates.status}
                   onRefresh={() => refreshPane('status')}
                   disabled={anyLoading}

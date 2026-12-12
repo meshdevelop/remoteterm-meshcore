@@ -27,6 +27,7 @@ pull requests, each section below is written so it can be used as the body of an
 | 13 | Packet Filter pane in the repeater dashboard (DMC firmware) | loaded on demand | [→](#13-packet-filter-pane) |
 | 14 | Login page with sessions instead of the browser's Basic auth dialog | off (`MESHCORE_AUTH_MODE=basic`) | [→](#14-session-login) |
 | 15 | Service worker only while web push is in use | always on | [→](#15-service-worker-only-for-web-push) |
+| 16 | LNA status in Radio Settings and next to the noise floor | boards with a switchable LNA | [→](#16-lna-status) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from items 9 (restart behaviour), 10,
@@ -320,6 +321,13 @@ HTTPS) that stays valid for `MESHCORE_AUTH_SESSION_DAYS` (default 30) after the 
 With any registered service worker, Safari restores a tab after a browser restart without showing the Basic auth
 dialog and displays the bare 401 body instead. The service worker is now registered only while the browser has a web
 push subscription, and removed otherwise; its no-op `fetch` handler is gone too.
+
+## 16. LNA status
+
+The Radio Settings batch also sends `get radio.fem.rxgain`. On boards whose firmware can switch the LNA (e.g. Heltec
+V4) it replies `on` or `off`, shown as an **LNA** row below TX Power. Because the LNA raises the measured noise floor,
+the Telemetry pane then shows `(LNA on)` / `(LNA off)` in grey next to Noise Floor. Boards without a switchable LNA
+(`Error: unsupported`) and older firmware (`Unknown command`) show neither. The state is read only; nothing changes it.
 
 ---
 

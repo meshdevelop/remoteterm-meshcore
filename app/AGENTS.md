@@ -287,7 +287,7 @@ In session mode the middleware lets through the page shell (everything outside `
 - `POST /contacts/{public_key}/repeater/neighbors`
 - `POST /contacts/{public_key}/repeater/acl`
 - `POST /contacts/{public_key}/repeater/node-info`
-- `POST /contacts/{public_key}/repeater/radio-settings`
+- `POST /contacts/{public_key}/repeater/radio-settings` — includes `lna` from `get radio.fem.rxgain` (`on`/`off`; None for `Error: unsupported`, `Unknown command` or no reply)
 - `POST /contacts/{public_key}/repeater/regions` — CLI region hierarchy, falling back to the guest anon flood-allowed names (`source`: `cli` or `anon`)
 - `POST /contacts/{public_key}/repeater/advert-intervals`
 - `POST /contacts/{public_key}/repeater/filter` — packet filter of a DutchMeshCore (DMC) repeater: sends `filter` first and only on a DMC-style reply the rest of the basic set (`filter stats air`, `filter stats hops`, `filter geo`, `filter loop`); parsed into `supported`, `enabled`, `dry_run`, `totals`, `saved_airtime_ms`, hop drops and fork-only `geo`/`loop`, plus `raw` replies and `truncated` commands. `geo`/`loop` exist only on the meshdevelop fork (`Filter: command error` elsewhere → `fork_available: false`). Command sets are fixed in `services/repeater_filter.py`; never commands that change settings or counters

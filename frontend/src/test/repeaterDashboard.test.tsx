@@ -632,6 +632,67 @@ describe('RepeaterDashboard', () => {
     expect(formatted).toHaveAttribute('title', '910.5250244,62.5,7,5');
   });
 
+  it('shows LNA state in Radio Settings and next to the noise floor once known', () => {
+    mockHook.loggedIn = true;
+    mockHook.paneData.status = {
+      battery_volts: 4.2,
+      tx_queue_len: 0,
+      noise_floor_dbm: -98,
+      last_rssi_dbm: -85,
+      last_snr_db: 7.5,
+      packets_received: 100,
+      packets_sent: 50,
+      airtime_seconds: 600,
+      rx_airtime_seconds: 1200,
+      uptime_seconds: 86400,
+      sent_flood: 10,
+      sent_direct: 40,
+      recv_flood: 30,
+      recv_direct: 70,
+      flood_dups: 1,
+      direct_dups: 0,
+      full_events: 0,
+      recv_errors: 5,
+      telemetry_history: [],
+    };
+    mockHook.paneData.radioSettings = {
+      firmware_version: 'v1.0',
+      radio: '869.618,62.5,8,8',
+      tx_power: '22',
+      airtime_factor: '0',
+      duty_cycle_limit: '100.0%',
+      repeat_enabled: '1',
+      flood_max: '3',
+      lna: 'on',
+    };
+
+    render(<RepeaterDashboard {...defaultProps} />);
+
+    expect(screen.getByText('LNA')).toBeInTheDocument();
+    expect(screen.getByText('on')).toBeInTheDocument();
+    expect(screen.getByText('-98 dBm')).toBeInTheDocument();
+    expect(screen.getByText('(LNA on)')).toBeInTheDocument();
+  });
+
+  it('hides LNA when the board has none or Radio Settings is not fetched', () => {
+    mockHook.loggedIn = true;
+    mockHook.paneData.radioSettings = {
+      firmware_version: 'v1.0',
+      radio: '869.618,62.5,8,8',
+      tx_power: '22',
+      airtime_factor: '0',
+      duty_cycle_limit: '100.0%',
+      repeat_enabled: '1',
+      flood_max: '3',
+      lna: null,
+    };
+
+    render(<RepeaterDashboard {...defaultProps} />);
+
+    expect(screen.queryByText('LNA')).not.toBeInTheDocument();
+    expect(screen.queryByText(/\(LNA /)).not.toBeInTheDocument();
+  });
+
   it('shows fetched time and relative age when pane data has been loaded', () => {
     mockHook.loggedIn = true;
     mockHook.paneStates.status = {
