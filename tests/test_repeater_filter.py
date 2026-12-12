@@ -1,0 +1,288 @@
+"""Packet Filter pane: read-only command sets, reply parsing, and the endpoints.
+
+Replies are the firmware's own, from DMC's filter and the meshdevelop fork
+(release rmb-v1.19.0.3), as RemoteTerm returns them (leading `> ` stripped).
+"""
+
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from fastapi import HTTPException
+
+from app.repository import ContactRepository
+from app.routers.repeaters import repeater_filter_details, repeater_filter_status
+from app.services import repeater_filter as rf
+
+REPEATER_KEY = "ab" * 32
+
+# The shed repeater after its first hour (dry run), 11 Dec 2026.
+SHED = {
+    "filter": "Filter on: Blocked [ Hops: 50 | Rate: 0 | Channel: 0 | Hash: 7 | Malformed: 0 ]"
+    " (dry-run)",
+    "filter hops": "[TYPE: MAX_HOPS]\n00: 8\n01: 8\n02: 8\n05: 16",
+    "filter geo": "Geo: on 52.37000,4.90000 15km, list 6071, dropped 4 of 6, ch Public",
+    "filter loop": "Loop: on, dropped 3",
+    "filter stats hash": "Blocked 7 [1B:7 2B:0 3B:0]\n  Top types: 05:5 00:1 04:1",
+    "filter stats hops": "[TYPE: DROPS(MAX)]\n00: 32(8)\n01: 3(8)\n02: 9(8)\n03: 1(8)\n07: 2(8)"
+    "\n08: 4(8)",
+    "filter stats geo": "Geo stats: active, checked 6, judged 6, would drop 4, list 6071, "
+    "checked 51m ago, unchanged",
+    "filter stats loop": "Loop stats: on, would drop 3, top 05:3",
+}
+
+
+class TestCommandSets:
+    def test_only_read_commands_are_sent(self):
+        commands = [rf.FILTER_PROBE[0]] + [
+            cmd for cmd, _ in rf.FILTER_BASIC_COMMANDS + rf.FILTER_DETAIL_COMMANDS
+        ]
+        for cmd in commands:
+            assert cmd.startswith("filter"), cmd
+            assert not any(cmd.startswith(prefix) for prefix in rf.FORBIDDEN_PREFIXES), cmd
+            words = cmd.split()[1:]
+            assert not set(words) & set(rf.FORBIDDEN_WORDS), cmd
+            assert not any(word.isdigit() for word in words), cmd  # no values
+
+    def test_fields_are_the_commands(self):
+        for cmd, field in [rf.FILTER_PROBE] + rf.FILTER_BASIC_COMMANDS + rf.FILTER_DETAIL_COMMANDS:
+            assert cmd == field
+
+
+class TestParsing:
+    def test_shed_example(self):
+        result = rf.build_filter_response(SHED)
+
+        assert result.supported is True
+        assert result.enabled is True
+        assert result.dry_run is True
+        assert result.totals.model_dump() == {
+            "hops": 50,
+            "rate": 0,
+            "channel": 0,
+            "hash": 7,
+            "malformed": 0,
+        }
+        assert [(t.name, t.count, t.limit) for t in result.hop_drops] == [
+            ("REQ", 32, 8),
+            ("RESPONSE", 3, 8),
+            ("TXT_MSG", 9, 8),
+            ("ACK", 1, 8),
+            ("ANON_REQ", 2, 8),
+            ("PATH", 4, 8),
+        ]
+        assert [(t.name, t.limit) for t in result.hop_limits][-1] == ("GRP_TXT", 16)
+        assert result.hash.blocked == 7
+        assert (result.hash.one_byte, result.hash.two_byte, result.hash.three_byte) == (7, 0, 0)
+        assert [(t.name, t.count) for t in result.hash.top_types] == [
+            ("GRP_TXT", 5),
+            ("REQ", 1),
+            ("ADVERT", 1),
+        ]
+        assert result.fork_available is True
+        geo = result.geo
+        assert (geo.enabled, geo.active) == (True, True)
+        assert (geo.lat, geo.lon, geo.radius_km) == (52.37, 4.9, 15.0)
+        assert (geo.list_size, geo.checked, geo.judged, geo.dropped) == (6071, 6, 6, 4)
+        assert geo.channels == "Public"
+        loop = result.loop
+        assert (loop.enabled, loop.dropped) == (True, 3)
+        assert [(t.name, t.count) for t in loop.top_types] == [("GRP_TXT", 3)]
+        assert result.truncated == []
+        assert result.raw["filter stats loop"] == SHED["filter stats loop"]
+
+    def test_prompt_is_stripped_from_every_line(self):
+        enabled, dry_run, totals = rf.parse_summary(
+            "> Filter off: Blocked [ Hops: 1 | Rate: 2 | Channel: 3 | Hash: 4 | Malformed: 5 ]"
+        )
+        assert (enabled, dry_run) == (False, False)
+        assert totals.malformed == 5
+
+    def test_dmc_firmware_without_fork_commands(self):
+        replies = {
+            **SHED,
+            "filter": "Filter on: Blocked [ Hops: 1 | Rate: 0 | Channel: 0 | Hash: 0 | "
+            "Malformed: 0 ]",
+            "filter geo": "Filter: command error",
+            "filter loop": "Filter: command error",
+            "filter stats geo": "Filter: command error",
+            "filter stats loop": "Filter: command error",
+        }
+        result = rf.build_filter_response(replies)
+
+        assert result.dry_run is False
+        assert result.fork_available is False
+        assert result.geo is None
+        assert result.loop is None
+
+    def test_geofence_off_and_loop_without_drops(self):
+        geo = rf.parse_geo(
+            "Geo: off no circle, list none, dropped 0 of 0, ch *",
+            "Geo stats: inactive, checked 0, judged 0, dropped 0, list none",
+        )
+        assert (geo.enabled, geo.active, geo.lat, geo.list_size) == (False, False, None, None)
+        assert (geo.dropped, geo.judged, geo.channels) == (0, 0, "*")
+
+        loop = rf.parse_loop("Loop: on, dropped 0", "Loop stats: on, dropped 0")
+        assert (loop.enabled, loop.dropped, loop.top_types) == (True, 0, [])
+
+    @pytest.mark.parametrize(
+        "reply,expected",
+        [
+            (None, None),
+            ("Unknown command", False),
+            ("Error: unknown command", False),
+            ("Filter: command error", False),
+            ("Filter on: Blocked [ Hops: 0 ]", True),
+        ],
+    )
+    def test_support_detection(self, reply, expected):
+        assert rf.is_filter_supported(reply) is expected
+
+    def test_missing_replies_leave_fields_empty(self):
+        result = rf.build_filter_response({"filter": SHED["filter"], "filter stats hash": None})
+
+        assert result.supported is True
+        assert result.hash is None
+        assert result.hop_drops == []
+        assert result.fork_available is None
+        assert result.geo is None
+
+    def test_unmatched_reply_is_kept_raw(self):
+        result = rf.build_filter_response({**SHED, "filter stats hash": "Something new"})
+
+        assert result.hash is None
+        assert result.raw["filter stats hash"] == "Something new"
+
+    def test_truncated_reply_is_flagged(self):
+        result = rf.build_filter_response(
+            {**SHED, "filter stats hops": "[TYPE: DROPS(MAX)]\n00: 32(8)\n01: 3.."}
+        )
+
+        assert result.truncated == ["filter stats hops"]
+        assert [(t.type, t.count) for t in result.hop_drops] == [(0, 32)]
+
+    def test_details(self):
+        result = rf.build_filter_details(
+            {
+                "filter hash": "Filter: minimal 2 bytes path hash size",
+                "filter rate": "[TYPE: LIMIT,SECS,SOFT]\n04: 2,3600,1\n05: 20,60,0",
+                "filter stats rate": "[TYPE: DROPS(LIMIT/SECS)]\n05: 3(20/60)",
+                "filter stats air": "Filter: saved airtime 52310 ms (52s)",
+                "filter geo channel": "Geo: channels * (all group texts), kept: Public",
+                "filter geo list": "Geo: list 6071, built 2026-12-10 14:39Z, checked 6m ago, "
+                "unchanged",
+            }
+        )
+
+        assert result.min_hash_bytes == 2
+        assert [(t.name, t.limit, t.secs, t.soft) for t in result.rate_limits] == [
+            ("ADVERT", 2, 3600, "1"),
+            ("GRP_TXT", 20, 60, "0"),
+        ]
+        assert [(t.name, t.count, t.limit, t.secs) for t in result.rate_drops] == [
+            ("GRP_TXT", 3, 20, 60)
+        ]
+        assert result.rate_drops_none is False
+        assert result.saved_airtime_ms == 52310
+        assert result.geo_channels == "* (all group texts), kept: Public"
+        assert result.geo_list.startswith("list 6071, built 2026-12-10 14:39Z")
+
+    def test_details_empty_states(self):
+        result = rf.build_filter_details(
+            {
+                "filter stats rate": "Filter: no rate drops recorded",
+                "filter stats air": "Filter: no airtime saved yet",
+                "filter geo channel": "Filter: command error",
+                "filter hash": None,
+            }
+        )
+
+        assert result.rate_drops == []
+        assert result.rate_drops_none is True
+        assert result.saved_airtime_ms == 0
+        assert result.geo_channels is None
+        assert result.min_hash_bytes is None
+
+
+async def _insert_repeater(contact_type: int = 2) -> None:
+    await ContactRepository.upsert(
+        {
+            "public_key": REPEATER_KEY,
+            "name": "Shed",
+            "type": contact_type,
+            "flags": 0,
+            "direct_path": None,
+            "direct_path_len": -1,
+            "direct_path_hash_mode": -1,
+            "last_advert": None,
+            "lat": None,
+            "lon": None,
+            "last_seen": None,
+            "on_radio": False,
+            "last_contacted": None,
+            "first_seen": None,
+        }
+    )
+
+
+def _fake_fetch(replies: dict[str, str | None]):
+    async def fetch(contact, operation_name, commands):
+        return {field: replies.get(cmd) for cmd, field in commands}
+
+    return AsyncMock(side_effect=fetch)
+
+
+class TestEndpoints:
+    @pytest.mark.asyncio
+    async def test_basic_set_after_probe(self, test_db):
+        await _insert_repeater()
+        fetch = _fake_fetch(SHED)
+        with (
+            patch("app.routers.repeaters.radio_manager.require_connected"),
+            patch("app.routers.repeaters.batch_cli_fetch", fetch),
+        ):
+            result = await repeater_filter_status(REPEATER_KEY)
+
+        sent = [cmd for call in fetch.await_args_list for cmd, _ in call.args[2]]
+        assert sent == ["filter"] + [cmd for cmd, _ in rf.FILTER_BASIC_COMMANDS]
+        assert result.supported is True
+        assert result.geo.dropped == 4
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("probe_reply", [None, "Unknown command"])
+    async def test_stops_after_probe_on_other_firmware(self, test_db, probe_reply):
+        await _insert_repeater()
+        fetch = _fake_fetch({"filter": probe_reply})
+        with (
+            patch("app.routers.repeaters.radio_manager.require_connected"),
+            patch("app.routers.repeaters.batch_cli_fetch", fetch),
+        ):
+            result = await repeater_filter_status(REPEATER_KEY)
+
+        assert fetch.await_count == 1
+        assert result.supported is (None if probe_reply is None else False)
+        assert result.raw == {"filter": probe_reply}
+
+    @pytest.mark.asyncio
+    async def test_details_endpoint(self, test_db):
+        await _insert_repeater()
+        fetch = _fake_fetch({"filter stats air": "Filter: saved airtime 1000 ms (1s)"})
+        with (
+            patch("app.routers.repeaters.radio_manager.require_connected"),
+            patch("app.routers.repeaters.batch_cli_fetch", fetch),
+        ):
+            result = await repeater_filter_details(REPEATER_KEY)
+
+        sent = [cmd for cmd, _ in fetch.await_args.args[2]]
+        assert sent == [cmd for cmd, _ in rf.FILTER_DETAIL_COMMANDS]
+        assert result.saved_airtime_ms == 1000
+
+    @pytest.mark.asyncio
+    async def test_rejects_non_repeater(self, test_db):
+        await _insert_repeater(contact_type=1)
+        with (
+            patch("app.routers.repeaters.radio_manager.require_connected"),
+            pytest.raises(HTTPException) as exc,
+        ):
+            await repeater_filter_status(REPEATER_KEY)
+        assert exc.value.status_code == 400

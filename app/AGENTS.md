@@ -42,6 +42,7 @@ app/
 │   ├── contact_reconciliation.py # Prefix-claim, sender-key backfill, name-history wiring
 │   ├── flood_scope.py           # Firmware-version-aware flood-scope set/clear command seam
 │   ├── server_passwords.py      # Saved repeater/room passwords, encrypted with a key derived from the radio's private key
+│   ├── repeater_filter.py       # Read-only `filter` CLI command sets + reply parsing for the repeater Packet Filter pane (DMC firmware)
 │   ├── radio_lifecycle.py       # Post-connect setup and reconnect/setup helpers
 │   ├── radio_commands.py        # Radio config/private-key command workflows
 │   ├── radio_stats.py           # In-memory local radio stats sampling and noise-floor history
@@ -278,6 +279,8 @@ Web Push is a standalone subsystem in `app/push/`, separate from the fanout modu
 - `POST /contacts/{public_key}/repeater/radio-settings`
 - `POST /contacts/{public_key}/repeater/regions` — CLI region hierarchy, falling back to the guest anon flood-allowed names (`source`: `cli` or `anon`)
 - `POST /contacts/{public_key}/repeater/advert-intervals`
+- `POST /contacts/{public_key}/repeater/filter` — packet filter of a DutchMeshCore (DMC) repeater: sends `filter` first and only on a DMC-style reply the rest of the basic set (`filter hops/geo/loop`, `filter stats hash/hops/geo/loop`); parsed per rule (`supported`, `enabled`, `dry_run`, `totals`, hop drops/limits, hash stats, fork-only `geo`/`loop`) plus `raw` replies and `truncated` commands. `geo`/`loop` exist only on the meshdevelop fork (`Filter: command error` elsewhere → `fork_available: false`). Command sets are fixed in `services/repeater_filter.py`; never commands that change settings or counters
+- `POST /contacts/{public_key}/repeater/filter-details` — on demand: `filter hash`, `filter rate`, `filter stats rate`, `filter stats air`, `filter geo channel`, `filter geo list`
 - `POST /contacts/{public_key}/repeater/owner-info`
 - `GET /contacts/{public_key}/repeater/telemetry-history` — stored telemetry history for a repeater (read-only, no radio access)
 - `POST /contacts/{public_key}/telemetry` — on-demand CayenneLPP telemetry from any contact (persists in `contact_telemetry_history`)

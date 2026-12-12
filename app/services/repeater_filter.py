@@ -1,0 +1,341 @@
+"""Read and parse a DMC-based repeater's packet filter over the CLI.
+
+The DutchMeshCore (DMC) repeater firmware has a packet filter with a `filter`
+admin CLI; the meshdevelop fork adds `filter geo` and `filter loop`. This module
+holds the fixed, read-only command sets the Packet Filter pane sends and turns
+the replies into typed responses.
+
+Only the commands listed here are ever sent: nothing from a request decides the
+command text. Several `filter ...` commands look like reads but change settings
+or reset counters (`filter on`, `filter dryrun on`, `filter geo update`,
+`clear stats`, any command with a value); ``FORBIDDEN_PREFIXES`` documents them and
+a test checks the sets against it.
+
+Parsing is lenient: one regex per field, a field that doesn't match stays None,
+and every reply is also returned raw. The reply formats are DMC's (stable, parsed
+by other tools) plus the fork's additions.
+"""
+
+import re
+
+from app.models import (
+    FilterGeoState,
+    FilterHashStats,
+    FilterLoopState,
+    FilterTotals,
+    FilterTypeCount,
+    RepeaterFilterDetailsResponse,
+    RepeaterFilterResponse,
+)
+
+# The basic set, fetched when the pane loads. `filter` comes first and alone
+# decides whether the rest is sent (see FILTER_PROBE).
+FILTER_PROBE: tuple[str, str] = ("filter", "filter")
+FILTER_BASIC_COMMANDS: list[tuple[str, str]] = [
+    ("filter hops", "filter hops"),
+    ("filter geo", "filter geo"),
+    ("filter loop", "filter loop"),
+    ("filter stats hash", "filter stats hash"),
+    ("filter stats hops", "filter stats hops"),
+    ("filter stats geo", "filter stats geo"),
+    ("filter stats loop", "filter stats loop"),
+]
+# Fetched only when the user asks for more details.
+FILTER_DETAIL_COMMANDS: list[tuple[str, str]] = [
+    ("filter hash", "filter hash"),
+    ("filter rate", "filter rate"),
+    ("filter stats rate", "filter stats rate"),
+    ("filter stats air", "filter stats air"),
+    ("filter geo channel", "filter geo channel"),
+    ("filter geo list", "filter geo list"),
+]
+
+# Commands that change the repeater. Never part of the sets above.
+FORBIDDEN_PREFIXES: tuple[str, ...] = (
+    "filter on",
+    "filter off",
+    "filter reset",
+    "filter dryrun on",
+    "filter dryrun off",
+    "filter geo on",
+    "filter geo off",
+    "filter geo update",
+    "filter geo url",
+    "filter loop on",
+    "filter loop off",
+    "filter advert clear",
+    "clear stats",
+)
+FORBIDDEN_WORDS: tuple[str, ...] = ("add", "remove", "clear", "set", "on", "off", "update", "url")
+
+PACKET_TYPE_NAMES: dict[int, str] = {
+    0: "REQ",
+    1: "RESPONSE",
+    2: "TXT_MSG",
+    3: "ACK",
+    4: "ADVERT",
+    5: "GRP_TXT",
+    6: "GRP_DATA",
+    7: "ANON_REQ",
+    8: "PATH",
+    9: "TRACE",
+    10: "MULTIPART",
+    11: "CONTROL",
+}
+
+COMMAND_ERROR = "command error"
+
+
+def type_name(type_number: int) -> str:
+    return PACKET_TYPE_NAMES.get(type_number, f"TYPE {type_number:02d}")
+
+
+def _clean(reply: str | None) -> str | None:
+    """Strip a leftover `> ` prompt (on any line) and surrounding whitespace."""
+    if reply is None:
+        return None
+    lines = [re.sub(r"^\s*>\s?", "", line).rstrip() for line in reply.splitlines()]
+    text = "\n".join(line for line in lines if line.strip())
+    return text.strip() or None
+
+
+def _int(value: str | None) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except ValueError:
+        return None
+
+
+def _type_pairs(text: str) -> list[FilterTypeCount]:
+    """`05:5 00:1` → per-type counts."""
+    return [
+        FilterTypeCount(type=int(t), name=type_name(int(t)), count=int(c))
+        for t, c in re.findall(r"\b(\d{2}):(\d+)\b", text)
+    ]
+
+
+def is_truncated(reply: str | None) -> bool:
+    return reply is not None and reply.rstrip().endswith("..")
+
+
+def is_command_error(reply: str | None) -> bool:
+    return reply is not None and COMMAND_ERROR in reply.lower()
+
+
+def is_filter_supported(reply: str | None) -> bool | None:
+    """True when `filter` answered like DMC firmware, False for anything else, None for no reply."""
+    text = _clean(reply)
+    if text is None:
+        return None
+    return re.match(r"^Filter\b", text) is not None and not is_command_error(text)
+
+
+# --- Basic set ---------------------------------------------------------------
+
+
+def parse_summary(reply: str | None) -> tuple[bool | None, bool | None, FilterTotals | None]:
+    """`Filter on: Blocked [ Hops: 50 | Rate: 0 | ... ] (dry-run)` → (enabled, dry_run, totals)."""
+    text = _clean(reply)
+    if text is None:
+        return None, None, None
+    state = re.match(r"^Filter (on|off)\b", text, re.IGNORECASE)
+    enabled = state.group(1).lower() == "on" if state else None
+    dry_run = "dry-run" in text.lower() if state else None
+    bracket = re.search(r"\[(.*)\]", text)
+    totals = None
+    if bracket:
+        found = {k.lower(): int(v) for k, v in re.findall(r"(\w+):\s*(\d+)", bracket.group(1))}
+        totals = FilterTotals(
+            hops=found.get("hops"),
+            rate=found.get("rate"),
+            channel=found.get("channel"),
+            hash=found.get("hash"),
+            malformed=found.get("malformed"),
+        )
+    return enabled, dry_run, totals
+
+
+def parse_hop_limits(reply: str | None) -> list[FilterTypeCount]:
+    """`[TYPE: MAX_HOPS]` + `05: 8` lines."""
+    text = _clean(reply) or ""
+    return [
+        FilterTypeCount(type=int(t), name=type_name(int(t)), limit=int(limit))
+        for t, limit in re.findall(r"^(\d{2}):\s*(\d+)\s*$", text, re.MULTILINE)
+    ]
+
+
+def parse_hop_drops(reply: str | None) -> list[FilterTypeCount]:
+    """`[TYPE: DROPS(MAX)]` + `00: 32(8)` lines."""
+    text = _clean(reply) or ""
+    return [
+        FilterTypeCount(type=int(t), name=type_name(int(t)), count=int(drops), limit=int(limit))
+        for t, drops, limit in re.findall(r"^(\d{2}):\s*(\d+)\((\d+)\)", text, re.MULTILINE)
+    ]
+
+
+def parse_hash_stats(reply: str | None) -> FilterHashStats | None:
+    """`Blocked 7 [1B:7 2B:0 3B:0]` + `Top types: 05:5 00:1 04:1`."""
+    text = _clean(reply)
+    if text is None:
+        return None
+    blocked = re.search(r"Blocked (\d+)", text)
+    if not blocked:
+        return None
+    sizes = re.search(r"1B:(\d+)\s+2B:(\d+)\s+3B:(\d+)", text)
+    top = re.search(r"Top types:(.*)$", text, re.MULTILINE)
+    return FilterHashStats(
+        blocked=int(blocked.group(1)),
+        one_byte=int(sizes.group(1)) if sizes else None,
+        two_byte=int(sizes.group(2)) if sizes else None,
+        three_byte=int(sizes.group(3)) if sizes else None,
+        top_types=_type_pairs(top.group(1)) if top else [],
+    )
+
+
+def parse_geo(status_reply: str | None, stats_reply: str | None) -> FilterGeoState | None:
+    """`filter geo` + `filter stats geo` (fork firmware)."""
+    status = _clean(status_reply)
+    stats = _clean(stats_reply)
+    geo = FilterGeoState()
+    matched = False
+
+    if status and (m := re.match(r"^Geo: (on|off)\b", status)):
+        matched = True
+        geo.enabled = m.group(1) == "on"
+        if c := re.search(r"(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) (\d+(?:\.\d+)?)km", status):
+            geo.lat, geo.lon, geo.radius_km = float(c[1]), float(c[2]), float(c[3])
+        if lst := re.search(r"\blist (\d+)", status):
+            geo.list_size = int(lst[1])
+        if d := re.search(r"dropped (\d+) of (\d+)", status):
+            geo.dropped, geo.judged = int(d[1]), int(d[2])
+        if ch := re.search(r", ch (.+)$", status):
+            geo.channels = ch[1].strip()
+
+    if stats and (m := re.match(r"^Geo stats: (active|inactive)\b", stats)):
+        matched = True
+        geo.active = m.group(1) == "active"
+        if c := re.search(r"\bchecked (\d+),", stats):
+            geo.checked = int(c[1])
+        if j := re.search(r"\bjudged (\d+)", stats):
+            geo.judged = int(j[1])
+        if d := re.search(r"(?:would drop|dropped) (\d+)", stats):
+            geo.dropped = int(d[1])
+        if lst := re.search(r"\blist (\d+)", stats):
+            geo.list_size = int(lst[1])
+
+    return geo if matched else None
+
+
+def parse_loop(status_reply: str | None, stats_reply: str | None) -> FilterLoopState | None:
+    """`filter loop` + `filter stats loop` (fork firmware)."""
+    status = _clean(status_reply)
+    stats = _clean(stats_reply)
+    loop = FilterLoopState()
+    matched = False
+
+    if status and (m := re.match(r"^Loop: (on|off), dropped (\d+)", status)):
+        matched = True
+        loop.enabled = m.group(1) == "on"
+        loop.dropped = int(m.group(2))
+
+    if stats and (
+        m := re.match(r"^Loop stats: (on|off), (?:would drop|dropped) (\d+)(?:, top (.*))?", stats)
+    ):
+        matched = True
+        loop.enabled = m.group(1) == "on"
+        loop.dropped = int(m.group(2))
+        loop.top_types = _type_pairs(m.group(3) or "")
+
+    return loop if matched else None
+
+
+def build_filter_response(raw: dict[str, str | None]) -> RepeaterFilterResponse:
+    """Parse the replies of FILTER_PROBE (+ FILTER_BASIC_COMMANDS when sent)."""
+    cleaned = {cmd: _clean(reply) for cmd, reply in raw.items()}
+    truncated = [cmd for cmd, reply in raw.items() if is_truncated(reply)]
+    supported = is_filter_supported(raw.get("filter"))
+    if not supported:
+        return RepeaterFilterResponse(supported=supported, raw=cleaned, truncated=truncated)
+
+    enabled, dry_run, totals = parse_summary(raw.get("filter"))
+    fork_replies = [raw.get(cmd) for cmd in ("filter geo", "filter loop")]
+    if any(is_command_error(reply) for reply in fork_replies):
+        fork_available: bool | None = False
+    elif any(reply is not None for reply in fork_replies):
+        fork_available = True
+    else:
+        fork_available = None
+
+    return RepeaterFilterResponse(
+        supported=True,
+        enabled=enabled,
+        dry_run=dry_run,
+        totals=totals,
+        hop_limits=parse_hop_limits(raw.get("filter hops")),
+        hop_drops=parse_hop_drops(raw.get("filter stats hops")),
+        hash=parse_hash_stats(raw.get("filter stats hash")),
+        fork_available=fork_available,
+        geo=None
+        if fork_available is False
+        else parse_geo(raw.get("filter geo"), raw.get("filter stats geo")),
+        loop=None
+        if fork_available is False
+        else parse_loop(raw.get("filter loop"), raw.get("filter stats loop")),
+        raw=cleaned,
+        truncated=truncated,
+    )
+
+
+# --- On-demand details -------------------------------------------------------
+
+
+def parse_rate_limits(reply: str | None) -> list[FilterTypeCount]:
+    """`[TYPE: LIMIT,SECS,SOFT]` + `05: 20,60,1` lines."""
+    text = _clean(reply) or ""
+    return [
+        FilterTypeCount(
+            type=int(t), name=type_name(int(t)), limit=int(limit), secs=int(secs), soft=soft
+        )
+        for t, limit, secs, soft in re.findall(
+            r"^(\d{2}):\s*(\d+)\s*,\s*(\d+)\s*,\s*(\S+)\s*$", text, re.MULTILINE
+        )
+    ]
+
+
+def parse_rate_drops(reply: str | None) -> list[FilterTypeCount]:
+    """`[TYPE: DROPS(LIMIT/SECS)]` + `05: 3(20/60)` lines."""
+    text = _clean(reply) or ""
+    return [
+        FilterTypeCount(
+            type=int(t), name=type_name(int(t)), count=int(d), limit=int(limit), secs=int(secs)
+        )
+        for t, d, limit, secs in re.findall(r"^(\d{2}):\s*(\d+)\((\d+)/(\d+)\)", text, re.MULTILINE)
+    ]
+
+
+def build_filter_details(raw: dict[str, str | None]) -> RepeaterFilterDetailsResponse:
+    cleaned = {cmd: _clean(reply) for cmd, reply in raw.items()}
+    hash_reply = cleaned.get("filter hash") or ""
+    min_hash = re.search(r"minimal (\d+) bytes?", hash_reply)
+    air_reply = cleaned.get("filter stats air") or ""
+    air = re.search(r"saved airtime (\d+) ms", air_reply)
+    if air:
+        saved_airtime_ms: int | None = int(air[1])
+    elif "no airtime saved" in air_reply.lower():
+        saved_airtime_ms = 0
+    else:
+        saved_airtime_ms = None
+    channels = re.match(r"^Geo: channels (.+)$", cleaned.get("filter geo channel") or "")
+    geo_list = re.match(r"^Geo: (list .+)$", cleaned.get("filter geo list") or "")
+
+    return RepeaterFilterDetailsResponse(
+        min_hash_bytes=_int(min_hash[1]) if min_hash else None,
+        rate_limits=parse_rate_limits(raw.get("filter rate")),
+        rate_drops=parse_rate_drops(raw.get("filter stats rate")),
+        rate_drops_none="no rate drops" in (cleaned.get("filter stats rate") or "").lower(),
+        saved_airtime_ms=saved_airtime_ms,
+        geo_channels=channels[1].strip() if channels else None,
+        geo_list=geo_list[1].strip() if geo_list else None,
+        raw=cleaned,
+        truncated=[cmd for cmd, reply in raw.items() if is_truncated(reply)],
+    )

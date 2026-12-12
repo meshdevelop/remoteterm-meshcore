@@ -794,6 +794,105 @@ class RepeaterRegionsResponse(BaseModel):
     )
 
 
+class FilterTypeCount(BaseModel):
+    """A per-packet-type number from the repeater filter (drops, a limit, or both)."""
+
+    type: int = Field(description="Packet type number (00-11)")
+    name: str = Field(description="Packet type name, e.g. GRP_TXT")
+    count: int | None = Field(default=None, description="Drops for this type")
+    limit: int | None = Field(default=None, description="Configured limit for this type")
+    secs: int | None = Field(default=None, description="Rate window in seconds (rate rules)")
+    soft: str | None = Field(default=None, description="Soft-limit flag as sent (rate rules)")
+
+
+class FilterTotals(BaseModel):
+    """Drop totals per DMC rule, from the `filter` summary line."""
+
+    hops: int | None = None
+    rate: int | None = None
+    channel: int | None = None
+    hash: int | None = None
+    malformed: int | None = None
+
+
+class FilterHashStats(BaseModel):
+    """`filter stats hash`: packets dropped for a too-short path hash."""
+
+    blocked: int
+    one_byte: int | None = None
+    two_byte: int | None = None
+    three_byte: int | None = None
+    top_types: list[FilterTypeCount] = Field(default_factory=list)
+
+
+class FilterGeoState(BaseModel):
+    """Geofence state from `filter geo` and `filter stats geo` (fork firmware)."""
+
+    enabled: bool | None = None
+    lat: float | None = None
+    lon: float | None = None
+    radius_km: float | None = None
+    list_size: int | None = Field(default=None, description="Repeater locations in the list")
+    channels: str | None = Field(default=None, description="Geofenced channels as sent, `*` = all")
+    active: bool | None = Field(default=None, description="Stats: circle and list present")
+    checked: int | None = None
+    judged: int | None = None
+    dropped: int | None = Field(default=None, description="Dropped, or would drop under dry run")
+
+
+class FilterLoopState(BaseModel):
+    """Loop check from `filter loop` and `filter stats loop` (fork firmware)."""
+
+    enabled: bool | None = None
+    dropped: int | None = Field(default=None, description="Dropped, or would drop under dry run")
+    top_types: list[FilterTypeCount] = Field(default_factory=list)
+
+
+class RepeaterFilterResponse(BaseModel):
+    """Packet filter settings and drop statistics of a DMC-based repeater.
+
+    Read with a fixed set of read-only `filter` CLI commands. Every parsed field
+    can be None (no reply, or a reply that didn't match); ``raw`` always holds the
+    replies as received, keyed by command.
+    """
+
+    supported: bool | None = Field(
+        description="True: the firmware has the filter; False: it doesn't; None: no reply"
+    )
+    enabled: bool | None = None
+    dry_run: bool | None = Field(
+        default=None, description="Dry run: counts are packets that would have been dropped"
+    )
+    totals: FilterTotals | None = None
+    hop_limits: list[FilterTypeCount] = Field(default_factory=list)
+    hop_drops: list[FilterTypeCount] = Field(default_factory=list)
+    hash: FilterHashStats | None = None
+    fork_available: bool | None = Field(
+        default=None,
+        description="Geofence/loop commands exist (fork firmware); None when unknown",
+    )
+    geo: FilterGeoState | None = None
+    loop: FilterLoopState | None = None
+    raw: dict[str, str | None] = Field(default_factory=dict)
+    truncated: list[str] = Field(
+        default_factory=list, description="Commands whose reply was cut off (ends in `..`)"
+    )
+
+
+class RepeaterFilterDetailsResponse(BaseModel):
+    """On-demand filter details (`filter hash`, rate rules, saved airtime, geofence list)."""
+
+    min_hash_bytes: int | None = None
+    rate_limits: list[FilterTypeCount] = Field(default_factory=list)
+    rate_drops: list[FilterTypeCount] = Field(default_factory=list)
+    rate_drops_none: bool = Field(default=False, description="Repeater reported no rate drops")
+    saved_airtime_ms: int | None = None
+    geo_channels: str | None = None
+    geo_list: str | None = Field(default=None, description="Geofence list status as sent")
+    raw: dict[str, str | None] = Field(default_factory=dict)
+    truncated: list[str] = Field(default_factory=list)
+
+
 class LppSensor(BaseModel):
     """A single CayenneLPP sensor reading from req_telemetry_sync."""
 

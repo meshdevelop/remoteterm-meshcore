@@ -14,6 +14,8 @@ import type {
   RepeaterOwnerInfoResponse,
   RepeaterLppTelemetryResponse,
   RepeaterRegionsResponse,
+  RepeaterFilterResponse,
+  RepeaterFilterDetailsResponse,
   RepeaterLoginResponse,
   CommandResponse,
   ServerLoginCredentials,
@@ -46,6 +48,8 @@ interface PaneData {
   ownerInfo: RepeaterOwnerInfoResponse | null;
   lppTelemetry: RepeaterLppTelemetryResponse | null;
   regions: RepeaterRegionsResponse | null;
+  filter: RepeaterFilterResponse | null;
+  filterDetails: RepeaterFilterDetailsResponse | null;
 }
 
 interface RepeaterDashboardCacheEntry {
@@ -70,6 +74,8 @@ function createInitialPaneStates(): Record<PaneName, PaneState> {
     ownerInfo: { ...INITIAL_PANE_STATE },
     lppTelemetry: { ...INITIAL_PANE_STATE },
     regions: { ...INITIAL_PANE_STATE },
+    filter: { ...INITIAL_PANE_STATE },
+    filterDetails: { ...INITIAL_PANE_STATE },
   };
 }
 
@@ -84,6 +90,8 @@ function createInitialPaneData(): PaneData {
     ownerInfo: null,
     lppTelemetry: null,
     regions: null,
+    filter: null,
+    filterDetails: null,
   };
 }
 
@@ -115,6 +123,8 @@ function normalizePaneStates(paneStates: Record<PaneName, PaneState>): Record<Pa
     ownerInfo: { ...paneStates.ownerInfo, loading: false },
     lppTelemetry: { ...paneStates.lppTelemetry, loading: false },
     regions: { ...paneStates.regions, loading: false },
+    filter: { ...paneStates.filter, loading: false },
+    filterDetails: { ...paneStates.filterDetails, loading: false },
   };
 }
 
@@ -184,6 +194,10 @@ function fetchPaneData(publicKey: string, pane: PaneName) {
       return api.repeaterLppTelemetry(publicKey);
     case 'regions':
       return api.repeaterRegions(publicKey);
+    case 'filter':
+      return api.repeaterFilter(publicKey);
+    case 'filterDetails':
+      return api.repeaterFilterDetails(publicKey);
   }
 }
 
@@ -456,6 +470,8 @@ export function useRepeaterDashboard(
       'ownerInfo',
       'lppTelemetry',
       'regions',
+      // Packet filter basic set only; its details are fetched on demand.
+      'filter',
     ];
     // Serial execution — parallel calls just queue behind the radio lock anyway
     for (const pane of panes) {

@@ -24,6 +24,7 @@ pull requests, each section below is written so it can be used as the body of an
 | 10 | Queued/history messages coming back on the wrong channel | always on | [→](#10-queued-messages-on-the-wrong-channel) |
 | 11 | `meshcore://` contact link field in New Contact | always on | [→](#11-meshcore-contact-link-field) |
 | 12 | Repeater/room passwords saved encrypted on the server instead of in the browser | always on | [→](#12-saved-repeater-and-room-passwords) |
+| 13 | Packet Filter pane in the repeater dashboard (DMC firmware) | loaded on demand | [→](#13-packet-filter-pane) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from items 9 (restart behaviour), 10,
@@ -269,6 +270,26 @@ another radio identity no longer decrypts; RemoteTerm says so and the next login
 
 **Migration.** `_081`.
 
+## 13. Packet Filter pane
+
+**Problem.** DutchMeshCore (DMC) repeater firmware can refuse to forward packets (hop limits, rate limits,
+1-byte paths, malformed packets, ...), and this fork's firmware adds a geofence and a loop check. Their
+counters were only visible by typing `filter` commands in the console.
+
+**What it does.** A "Packet Filter" pane in the repeater dashboard shows, per rule, how many packets were dropped
+since boot (or would have been, under dry run), with per-type details, and the geofence and loop check on the
+fork's firmware.
+
+- Fetched over the mesh like the other panes, with a fixed set of read-only `filter` commands (admin login).
+  `filter` goes first; on other firmware the pane stops there and says so, so other repeaters cost one request.
+- Load All fetches the basic set (8 commands); "More details" fetches hash size, rate rules, saved airtime and
+  the geofence list on demand.
+- Replies are parsed leniently; unmatched replies are shown raw, cut-off replies are flagged, and a missing reply
+  shows "no reply" for that row only.
+- There is no total row: under dry run one packet can be counted by several rules.
+
+**API.** `POST /contacts/{key}/repeater/filter`, `POST /contacts/{key}/repeater/filter-details`.
+
 ---
 
 ## Suggested upstream issues
@@ -286,5 +307,6 @@ order (later ones build on earlier ones):
 7. Filter diagnostics: "Why was this kept?" and the filter shield (section 8)
 8. Home Assistant per-channel counters (section 9, first part)
 9. Saved repeater and room passwords (section 12) — independent of everything else
+10. Packet Filter pane (section 13) — useful for anyone running DMC repeater firmware
 
 Each issue can link to the relevant commits in this fork as a reference implementation.

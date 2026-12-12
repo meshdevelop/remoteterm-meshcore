@@ -42,6 +42,8 @@ import type {
   RepeaterNodeInfoResponse,
   RepeaterOwnerInfoResponse,
   RepeaterRadioSettingsResponse,
+  RepeaterFilterResponse,
+  RepeaterFilterDetailsResponse,
   RepeaterRegionsResponse,
   RepeaterStatusResponse,
   TelemetryHistoryEntry,
@@ -490,6 +492,14 @@ export const api = {
     }),
   repeaterAcl: (publicKey: string) =>
     fetchJson<RepeaterAclResponse>(`/contacts/${publicKey}/repeater/acl`, {
+      method: 'POST',
+    }),
+  repeaterFilter: (publicKey: string) =>
+    fetchJson<RepeaterFilterResponse>(`/contacts/${publicKey}/repeater/filter`, {
+      method: 'POST',
+    }),
+  repeaterFilterDetails: (publicKey: string) =>
+    fetchJson<RepeaterFilterDetailsResponse>(`/contacts/${publicKey}/repeater/filter-details`, {
       method: 'POST',
     }),
   repeaterRadioSettings: (publicKey: string) =>

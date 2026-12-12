@@ -14,6 +14,8 @@ from app.models import (
     NeighborInfo,
     RepeaterAclResponse,
     RepeaterAdvertIntervalsResponse,
+    RepeaterFilterDetailsResponse,
+    RepeaterFilterResponse,
     RepeaterLoginRequest,
     RepeaterLoginResponse,
     RepeaterLppTelemetryResponse,
@@ -38,7 +40,7 @@ from app.routers.server_control import (
     resolve_login_password,
     send_contact_cli_command,
 )
-from app.services import server_passwords
+from app.services import repeater_filter, server_passwords
 from app.services.radio_runtime import radio_runtime as radio_manager
 
 logger = logging.getLogger(__name__)
@@ -358,6 +360,38 @@ async def repeater_node_info(public_key: str) -> RepeaterNodeInfoResponse:
         ],
     )
     return RepeaterNodeInfoResponse(**results)
+
+
+@router.post("/{public_key}/repeater/filter", response_model=RepeaterFilterResponse)
+async def repeater_filter_status(public_key: str) -> RepeaterFilterResponse:
+    """Packet filter settings and drop counts of a DMC-based repeater (admin CLI).
+
+    Sends `filter` first; only when that answers like DMC firmware are the other
+    read-only commands of the basic set sent, so other repeaters cost one request.
+    """
+    radio_manager.require_connected()
+    contact = await _resolve_contact_or_404(public_key)
+    _require_repeater(contact)
+
+    raw = await batch_cli_fetch(contact, "repeater_filter", [repeater_filter.FILTER_PROBE])
+    if repeater_filter.is_filter_supported(raw.get("filter")):
+        raw.update(
+            await batch_cli_fetch(contact, "repeater_filter", repeater_filter.FILTER_BASIC_COMMANDS)
+        )
+    return repeater_filter.build_filter_response(raw)
+
+
+@router.post("/{public_key}/repeater/filter-details", response_model=RepeaterFilterDetailsResponse)
+async def repeater_filter_details(public_key: str) -> RepeaterFilterDetailsResponse:
+    """On-demand packet filter details: hash size, rate rules, saved airtime, geofence list."""
+    radio_manager.require_connected()
+    contact = await _resolve_contact_or_404(public_key)
+    _require_repeater(contact)
+
+    raw = await batch_cli_fetch(
+        contact, "repeater_filter_details", repeater_filter.FILTER_DETAIL_COMMANDS
+    )
+    return repeater_filter.build_filter_details(raw)
 
 
 @router.post("/{public_key}/repeater/radio-settings", response_model=RepeaterRadioSettingsResponse)

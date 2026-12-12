@@ -21,6 +21,8 @@ vi.mock('../api', async (importOriginal) => ({
     repeaterOwnerInfo: vi.fn(),
     repeaterLppTelemetry: vi.fn(),
     repeaterRegions: vi.fn(),
+    repeaterFilter: vi.fn(),
+    repeaterFilterDetails: vi.fn(),
     sendRepeaterCommand: vi.fn(),
   },
 }));
@@ -375,6 +377,7 @@ describe('useRepeaterDashboard', () => {
       truncated: false,
       source: 'cli',
     });
+    mockApi.repeaterFilter.mockResolvedValueOnce({ supported: false, raw: {}, truncated: [] });
 
     const { result } = renderHook(() => useRepeaterDashboard(repeaterConversation));
 
@@ -391,6 +394,9 @@ describe('useRepeaterDashboard', () => {
     expect(mockApi.repeaterOwnerInfo).toHaveBeenCalledTimes(1);
     expect(mockApi.repeaterLppTelemetry).toHaveBeenCalledTimes(1);
     expect(mockApi.repeaterRegions).toHaveBeenCalledTimes(1);
+    expect(mockApi.repeaterFilter).toHaveBeenCalledTimes(1);
+    // Packet filter details stay on demand.
+    expect(mockApi.repeaterFilterDetails).not.toHaveBeenCalled();
   });
 
   it('refreshing neighbors fetches node info first', async () => {

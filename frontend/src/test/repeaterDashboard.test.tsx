@@ -22,6 +22,8 @@ const mockHook: {
     ownerInfo: null,
     lppTelemetry: null,
     regions: null,
+    filter: null,
+    filterDetails: null,
   },
   paneStates: {
     status: { loading: false, attempt: 0, error: null },
@@ -33,6 +35,8 @@ const mockHook: {
     ownerInfo: { loading: false, attempt: 0, error: null },
     lppTelemetry: { loading: false, attempt: 0, error: null },
     regions: { loading: false, attempt: 0, error: null },
+    filter: { loading: false, attempt: 0, error: null },
+    filterDetails: { loading: false, attempt: 0, error: null },
   },
   consoleHistory: [],
   consoleLoading: false,
@@ -160,6 +164,8 @@ describe('RepeaterDashboard', () => {
       ownerInfo: null,
       lppTelemetry: null,
       regions: null,
+      filter: null,
+      filterDetails: null,
     };
     mockHook.paneStates = {
       status: { loading: false, attempt: 0, error: null },
@@ -171,6 +177,8 @@ describe('RepeaterDashboard', () => {
       ownerInfo: { loading: false, attempt: 0, error: null },
       lppTelemetry: { loading: false, attempt: 0, error: null },
       regions: { loading: false, attempt: 0, error: null },
+      filter: { loading: false, attempt: 0, error: null },
+      filterDetails: { loading: false, attempt: 0, error: null },
     };
     mockHook.consoleHistory = [];
     mockHook.consoleLoading = false;

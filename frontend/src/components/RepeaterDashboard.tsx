@@ -19,6 +19,7 @@ import { NeighborsPane } from './repeater/RepeaterNeighborsPane';
 import { AclPane } from './repeater/RepeaterAclPane';
 import { NodeInfoPane } from './repeater/RepeaterNodeInfoPane';
 import { RadioSettingsPane } from './repeater/RepeaterRadioSettingsPane';
+import { PacketFilterPane } from './repeater/RepeaterPacketFilterPane';
 import { LppTelemetryPane } from './repeater/RepeaterLppTelemetryPane';
 import { OwnerInfoPane } from './repeater/RepeaterOwnerInfoPane';
 import { RegionsPane } from './repeater/RepeaterRegionsPane';
@@ -406,6 +407,15 @@ export function RepeaterDashboard({
                   state={paneStates.regions}
                   onRefresh={() => refreshPane('regions')}
                   disabled={anyLoading}
+                />
+                <PacketFilterPane
+                  data={paneData.filter}
+                  state={paneStates.filter}
+                  onRefresh={() => refreshPane('filter')}
+                  disabled={anyLoading}
+                  details={paneData.filterDetails}
+                  detailsState={paneStates.filterDetails}
+                  onLoadDetails={() => refreshPane('filterDetails')}
                 />
               </div>
               <div className="flex flex-col gap-4">

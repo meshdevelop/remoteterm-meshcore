@@ -754,6 +754,81 @@ export interface TrackedTelemetryContactsResponse {
   schedule: TelemetrySchedule;
 }
 
+/** A per-packet-type number from a repeater's packet filter. */
+export interface FilterTypeCount {
+  type: number;
+  name: string;
+  count: number | null;
+  limit: number | null;
+  secs: number | null;
+  soft: string | null;
+}
+
+export interface FilterTotals {
+  hops: number | null;
+  rate: number | null;
+  channel: number | null;
+  hash: number | null;
+  malformed: number | null;
+}
+
+export interface FilterHashStats {
+  blocked: number;
+  one_byte: number | null;
+  two_byte: number | null;
+  three_byte: number | null;
+  top_types: FilterTypeCount[];
+}
+
+export interface FilterGeoState {
+  enabled: boolean | null;
+  lat: number | null;
+  lon: number | null;
+  radius_km: number | null;
+  list_size: number | null;
+  channels: string | null;
+  active: boolean | null;
+  checked: number | null;
+  judged: number | null;
+  dropped: number | null;
+}
+
+export interface FilterLoopState {
+  enabled: boolean | null;
+  dropped: number | null;
+  top_types: FilterTypeCount[];
+}
+
+/** Packet filter of a DMC-based repeater (POST /contacts/{key}/repeater/filter). */
+export interface RepeaterFilterResponse {
+  /** true: DMC filter present; false: other firmware; null: no reply */
+  supported: boolean | null;
+  enabled: boolean | null;
+  dry_run: boolean | null;
+  totals: FilterTotals | null;
+  hop_limits: FilterTypeCount[];
+  hop_drops: FilterTypeCount[];
+  hash: FilterHashStats | null;
+  /** Geofence/loop commands exist (fork firmware); null when unknown */
+  fork_available: boolean | null;
+  geo: FilterGeoState | null;
+  loop: FilterLoopState | null;
+  raw: Record<string, string | null>;
+  truncated: string[];
+}
+
+export interface RepeaterFilterDetailsResponse {
+  min_hash_bytes: number | null;
+  rate_limits: FilterTypeCount[];
+  rate_drops: FilterTypeCount[];
+  rate_drops_none: boolean;
+  saved_airtime_ms: number | null;
+  geo_channels: string | null;
+  geo_list: string | null;
+  raw: Record<string, string | null>;
+  truncated: string[];
+}
+
 export type PaneName =
   | 'status'
   | 'nodeInfo'
@@ -763,7 +838,9 @@ export type PaneName =
   | 'advertIntervals'
   | 'ownerInfo'
   | 'lppTelemetry'
-  | 'regions';
+  | 'regions'
+  | 'filter'
+  | 'filterDetails';
 
 export interface PaneState {
   loading: boolean;

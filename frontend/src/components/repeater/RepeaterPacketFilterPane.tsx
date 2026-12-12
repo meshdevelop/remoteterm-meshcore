@@ -1,0 +1,281 @@
+import type { ReactNode } from 'react';
+import { cn } from '@/lib/utils';
+import { Button } from '../ui/button';
+import { RepeaterPane, NotFetched, KvRow, formatDuration } from './repeaterPaneShared';
+import type {
+  FilterTypeCount,
+  PaneState,
+  RepeaterFilterDetailsResponse,
+  RepeaterFilterResponse,
+} from '../../types';
+
+const BADGE = 'text-[0.625rem] uppercase tracking-wider px-1.5 py-0.5 rounded';
+
+function NoReply() {
+  return <span className="text-muted-foreground italic font-normal">no reply</span>;
+}
+
+function count(value: number | null | undefined): ReactNode {
+  return value == null ? <NoReply /> : value.toLocaleString();
+}
+
+function typeList(types: FilterTypeCount[], render: (t: FilterTypeCount) => string): string {
+  return types.map((t) => `${t.name} ${render(t)}`).join(' · ');
+}
+
+function OnOffBadge({ on, label }: { on: boolean | null; label?: string }) {
+  if (on == null) return <NoReply />;
+  return (
+    <span
+      className={cn(BADGE, on ? 'bg-success/15 text-success' : 'bg-muted text-muted-foreground')}
+    >
+      {label ?? (on ? 'On' : 'Off')}
+    </span>
+  );
+}
+
+function RuleRow({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: ReactNode;
+  detail?: ReactNode;
+}) {
+  return (
+    <tr className="align-top">
+      <td className="py-0.5 pr-2 text-muted-foreground whitespace-nowrap">{label}</td>
+      <td className="py-0.5 pr-2 text-right font-medium tabular-nums">{value}</td>
+      <td className="py-0.5 text-xs text-muted-foreground">{detail}</td>
+    </tr>
+  );
+}
+
+function Details({ data }: { data: RepeaterFilterDetailsResponse }) {
+  return (
+    <div className="space-y-0.5">
+      <KvRow
+        label="Minimum path hash"
+        value={data.min_hash_bytes == null ? <NoReply /> : `${data.min_hash_bytes} bytes`}
+      />
+      <KvRow
+        label="Saved airtime"
+        value={
+          data.saved_airtime_ms == null ? (
+            <NoReply />
+          ) : (
+            formatDuration(Math.round(data.saved_airtime_ms / 1000))
+          )
+        }
+      />
+      <KvRow
+        label="Rate limits"
+        value={
+          data.rate_limits.length === 0
+            ? (data.raw['filter rate'] ?? <NoReply />)
+            : typeList(data.rate_limits, (t) => `${t.limit}/${t.secs}s`)
+        }
+      />
+      <KvRow
+        label="Rate drops"
+        value={
+          data.rate_drops_none
+            ? 'none'
+            : data.rate_drops.length === 0
+              ? (data.raw['filter stats rate'] ?? <NoReply />)
+              : typeList(data.rate_drops, (t) => String(t.count))
+        }
+      />
+      {(data.geo_channels != null || data.geo_list != null) && (
+        <>
+          <KvRow label="Geofence channels" value={data.geo_channels ?? <NoReply />} />
+          <KvRow label="Geofence list" value={data.geo_list ?? <NoReply />} />
+        </>
+      )}
+    </div>
+  );
+}
+
+export function PacketFilterPane({
+  data,
+  state,
+  onRefresh,
+  disabled,
+  details,
+  detailsState,
+  onLoadDetails,
+}: {
+  data: RepeaterFilterResponse | null;
+  state: PaneState;
+  onRefresh: () => void;
+  disabled?: boolean;
+  details: RepeaterFilterDetailsResponse | null;
+  detailsState: PaneState;
+  onLoadDetails: () => void;
+}) {
+  const dryRun = data?.dry_run === true;
+  const geo = data?.geo ?? null;
+  const loop = data?.loop ?? null;
+  const hash = data?.hash ?? null;
+  const totals = data?.totals ?? null;
+
+  return (
+    <RepeaterPane
+      title="Packet Filter"
+      headerNote="Packets this repeater did not forward (DMC firmware filter), since boot"
+      state={state}
+      onRefresh={onRefresh}
+      disabled={disabled}
+    >
+      {!data ? (
+        <NotFetched />
+      ) : data.supported === null ? (
+        <p className="text-sm text-muted-foreground italic">
+          No reply to <code>filter</code>. The repeater may be out of reach, or the filter commands
+          need an admin login.
+        </p>
+      ) : data.supported === false ? (
+        <div className="space-y-1">
+          <p className="text-sm text-muted-foreground italic">
+            This repeater&apos;s firmware has no packet filter (DutchMeshCore firmware needed).
+          </p>
+          {data.raw.filter && (
+            <p className="text-xs text-muted-foreground font-mono break-all">{data.raw.filter}</p>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-muted-foreground">Filter</span>
+            <OnOffBadge on={data.enabled} />
+            {dryRun && <span className={cn(BADGE, 'bg-warning/15 text-warning')}>Dry run</span>}
+          </div>
+          {dryRun && (
+            <p className="text-xs text-muted-foreground">
+              Dry run: nothing is actually dropped. The counts are packets that would have been
+              dropped.
+            </p>
+          )}
+
+          <table className="w-full text-sm" aria-label="Packet filter drops">
+            <thead>
+              <tr className="text-xs text-muted-foreground">
+                <th className="text-left font-normal">Rule</th>
+                <th className="text-right font-normal pr-2">{dryRun ? 'Would drop' : 'Dropped'}</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              <RuleRow
+                label="Hop limit"
+                value={count(totals?.hops)}
+                detail={
+                  data.hop_drops.length > 0
+                    ? typeList(data.hop_drops, (t) => `${t.count} (max ${t.limit})`)
+                    : undefined
+                }
+              />
+              <RuleRow label="Rate limit" value={count(totals?.rate)} />
+              <RuleRow label="Channel" value={count(totals?.channel)} />
+              <RuleRow
+                label="1-byte path"
+                value={count(hash?.blocked ?? totals?.hash)}
+                detail={
+                  hash
+                    ? [
+                        `1B ${hash.one_byte ?? '?'} · 2B ${hash.two_byte ?? '?'} · 3B ${hash.three_byte ?? '?'}`,
+                        hash.top_types.length > 0
+                          ? `top: ${typeList(hash.top_types, (t) => String(t.count))}`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' — ')
+                    : undefined
+                }
+              />
+              <RuleRow label="Malformed" value={count(totals?.malformed)} />
+              {geo && (
+                <RuleRow
+                  label="Geofence"
+                  value={count(geo.dropped)}
+                  detail={
+                    <span className="inline-flex flex-wrap items-center gap-x-1.5">
+                      <OnOffBadge on={geo.enabled} />
+                      {geo.active === false && <span>inactive</span>}
+                      {geo.judged != null && <span>of {geo.judged.toLocaleString()} judged</span>}
+                      {geo.radius_km != null && <span>· {geo.radius_km} km</span>}
+                      {geo.list_size != null && (
+                        <span>· list {geo.list_size.toLocaleString()}</span>
+                      )}
+                      {geo.channels && (
+                        <span>· {geo.channels === '*' ? 'all channels' : geo.channels}</span>
+                      )}
+                    </span>
+                  }
+                />
+              )}
+              {loop && (
+                <RuleRow
+                  label="Loop"
+                  value={count(loop.dropped)}
+                  detail={
+                    <span className="inline-flex flex-wrap items-center gap-x-1.5">
+                      <OnOffBadge on={loop.enabled} />
+                      {loop.top_types.length > 0 && (
+                        <span>top: {typeList(loop.top_types, (t) => String(t.count))}</span>
+                      )}
+                    </span>
+                  }
+                />
+              )}
+            </tbody>
+          </table>
+
+          {data.hop_limits.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Hop limits: {typeList(data.hop_limits, (t) => String(t.limit))}
+            </p>
+          )}
+
+          {data.truncated.length > 0 && (
+            <p className="text-xs text-warning">
+              Cut off by the repeater: {data.truncated.join(', ')}
+            </p>
+          )}
+
+          <div className="border-t border-border pt-2 space-y-2">
+            {details && <Details data={details} />}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onLoadDetails}
+              disabled={disabled || detailsState.loading}
+            >
+              {detailsState.loading
+                ? 'Fetching details...'
+                : details
+                  ? 'Refresh details'
+                  : 'More details'}
+            </Button>
+            {detailsState.error && <p className="text-xs text-destructive">{detailsState.error}</p>}
+          </div>
+
+          <details className="text-xs">
+            <summary className="cursor-pointer text-muted-foreground hover:text-primary transition-colors">
+              Raw replies
+            </summary>
+            <div className="mt-1 space-y-1 font-mono">
+              {Object.entries({ ...data.raw, ...(details?.raw ?? {}) }).map(([cmd, reply]) => (
+                <div key={cmd}>
+                  <div className="text-muted-foreground">{cmd}</div>
+                  <div className="whitespace-pre-wrap break-all pl-2">{reply ?? '(no reply)'}</div>
+                </div>
+              ))}
+            </div>
+          </details>
+        </div>
+      )}
+    </RepeaterPane>
+  );
+}
