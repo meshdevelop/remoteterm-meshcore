@@ -20,6 +20,7 @@ const SETTINGS_SECTIONS: SettingsSection[] = [
   'fanout',
   'database',
   'statistics',
+  'sessions',
   'about',
 ];
 

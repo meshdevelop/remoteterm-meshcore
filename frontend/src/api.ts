@@ -35,6 +35,8 @@ import type {
   RepeaterAclResponse,
   RepeaterAdvertIntervalsResponse,
   RepeaterLoginResponse,
+  AuthSessionInfo,
+  AuthStatus,
   ServerLoginCredentials,
   ServerPasswordStatus,
   RepeaterLppTelemetryResponse,
@@ -69,6 +71,11 @@ export class ApiError extends Error {
   }
 }
 
+/** The session-login middleware's 401 detail (Basic auth never reaches JS). */
+const NOT_LOGGED_IN = 'Not logged in';
+/** Fired on window when an API call finds the session gone. */
+export const AUTH_REQUIRED_EVENT = 'remoteterm:auth-required';
+
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
   const hasBody = options?.body !== undefined;
   const res = await fetch(`${API_BASE}${url}`, {
@@ -89,6 +96,10 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
       }
     } catch {
       // Not JSON, use raw text
+    }
+    if (res.status === 401 && errorMessage === NOT_LOGGED_IN) {
+      // Session login: the session ended or was revoked; show the login page.
+      window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
     }
     throw new ApiError(errorMessage, res.status);
   }
@@ -112,6 +123,22 @@ interface DecryptResult {
 }
 
 export const api = {
+  getAuthStatus: () => fetchJson<AuthStatus>('/auth/status'),
+  login: (username: string, password: string) =>
+    fetchJson<{ ok: boolean; expires_at: number }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: () => fetchJson<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
+  getAuthSessions: () => fetchJson<AuthSessionInfo[]>('/auth/sessions'),
+  revokeAuthSession: (sessionId: string) =>
+    fetchJson<{ ok: boolean }>(`/auth/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    }),
+  revokeOtherAuthSessions: () =>
+    fetchJson<{ ok: boolean; removed: number }>('/auth/sessions/revoke-others', {
+      method: 'POST',
+    }),
   // Health
   getHealth: () => fetchJson<HealthStatus>('/health'),
 

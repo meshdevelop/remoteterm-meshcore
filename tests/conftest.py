@@ -45,6 +45,7 @@ def no_send_gap(monkeypatch):
 async def test_db():
     """Create an in-memory test database with schema + migrations."""
     from app.repository import (
+        auth_sessions,
         channels,
         contacts,
         messages,
@@ -69,6 +70,7 @@ async def test_db():
         telemetry_history,
         push_subscriptions,
         server_passwords,
+        auth_sessions,
     ]
     originals = [(mod, mod.db) for mod in submodules]
 

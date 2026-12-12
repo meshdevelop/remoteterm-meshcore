@@ -995,3 +995,24 @@ export interface StatisticsResponse {
   packets_per_hour_72h: PacketsPerHourBucket[];
   noise_floor_24h: NoiseFloorHistoryStats;
 }
+
+/** GET /api/auth/status */
+export interface AuthStatus {
+  /** "none": no login; "basic": browser Basic auth; "session": login page + session cookie */
+  mode: 'none' | 'basic' | 'session';
+  authenticated: boolean;
+  username: string | null;
+  session_days: number | null;
+}
+
+/** One active login session (GET /api/auth/sessions). */
+export interface AuthSessionInfo {
+  id: string;
+  created_at: number;
+  last_seen_at: number;
+  expires_at: number;
+  user_agent: string | null;
+  ip: string | null;
+  /** The session of this browser */
+  current: boolean;
+}

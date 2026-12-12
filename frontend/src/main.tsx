@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { AuthGate } from './components/AuthGate';
 import './index.css';
 import './themes.css';
 import './styles.css';
@@ -31,15 +32,17 @@ window.addEventListener('vite:preloadError', (event) => {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <PushSubscriptionProvider>
-      <DistanceUnitProvider>
-        <RichPayloadProvider>
-          <PathHopWidthProvider>
-            <App />
-          </PathHopWidthProvider>
-        </RichPayloadProvider>
-      </DistanceUnitProvider>
-    </PushSubscriptionProvider>
+    <AuthGate>
+      <PushSubscriptionProvider>
+        <DistanceUnitProvider>
+          <RichPayloadProvider>
+            <PathHopWidthProvider>
+              <App />
+            </PathHopWidthProvider>
+          </RichPayloadProvider>
+        </DistanceUnitProvider>
+      </PushSubscriptionProvider>
+    </AuthGate>
   </StrictMode>
 );
 

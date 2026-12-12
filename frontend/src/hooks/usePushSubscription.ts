@@ -2,30 +2,10 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { toast } from '../components/ui/sonner';
 import { api } from '../api';
 import type { PushSubscriptionInfo } from '../types';
+import { describeUserAgent } from '../utils/userAgent';
 
 function generateLabel(): string {
-  const ua = navigator.userAgent;
-  if (/Firefox/i.test(ua)) {
-    if (/Android/i.test(ua)) return 'Firefox on Android';
-    if (/Mac/i.test(ua)) return 'Firefox on macOS';
-    if (/Windows/i.test(ua)) return 'Firefox on Windows';
-    if (/Linux/i.test(ua)) return 'Firefox on Linux';
-    return 'Firefox';
-  }
-  if (/Chrome/i.test(ua) && !/Edg/i.test(ua)) {
-    if (/Android/i.test(ua)) return 'Chrome on Android';
-    if (/CrOS/i.test(ua)) return 'Chrome on ChromeOS';
-    if (/Mac/i.test(ua)) return 'Chrome on macOS';
-    if (/Windows/i.test(ua)) return 'Chrome on Windows';
-    if (/Linux/i.test(ua)) return 'Chrome on Linux';
-    return 'Chrome';
-  }
-  if (/Edg/i.test(ua)) return 'Edge';
-  if (/Safari/i.test(ua)) {
-    if (/iPhone|iPad/i.test(ua)) return 'Safari on iOS';
-    return 'Safari on macOS';
-  }
-  return 'Browser';
+  return describeUserAgent(navigator.userAgent);
 }
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {

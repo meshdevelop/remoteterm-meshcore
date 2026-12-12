@@ -54,7 +54,7 @@ app/
 ├── event_handlers.py    # MeshCore event subscriptions and ACK tracking
 ├── events.py            # Typed WS event payload serialization
 ├── websocket.py         # WS manager + broadcast helpers
-├── security.py          # Optional app-wide HTTP Basic auth middleware for HTTP + WS
+├── security.py          # Optional app-wide auth for HTTP + WS: Basic auth, or session login (MESHCORE_AUTH_MODE=session)
 ├── push/                # Web Push notification subsystem
 │   ├── vapid.py                 # VAPID key generation, storage, caching
 │   ├── send.py                  # pywebpush wrapper (async via thread executor)
@@ -67,6 +67,7 @@ app/
 ├── keystore.py          # Ephemeral private/public key storage for DM decryption
 ├── frontend_static.py   # Mount/serve built frontend (production)
 └── routers/
+    ├── auth.py             # Session login: login/logout/status, active sessions
     ├── health.py
     ├── debug.py
     ├── radio.py
@@ -236,6 +237,16 @@ Web Push is a standalone subsystem in `app/push/`, separate from the fanout modu
 
 ## API Surface (all under `/api`)
 
+### Auth (session login, `MESHCORE_AUTH_MODE=session`)
+- `POST /auth/login` — `{username, password}`; sets the `remoteterm_session` cookie (HttpOnly, SameSite=Strict, Secure over HTTPS incl. `X-Forwarded-Proto`, Max-Age = session days). 401 on wrong credentials; 429 with `Retry-After` after 5 failures from one address in 15 min. 404 when session login is off
+- `POST /auth/logout` — ends this browser's session, clears the cookie
+- `GET /auth/status` — `{mode: none|basic|session, authenticated, username, session_days}`; the frontend's `AuthGate` uses it to choose between login page and app
+- `GET /auth/sessions` — active sessions (`id`, `created_at`, `last_seen_at`, `expires_at`, `user_agent`, `ip`, `current`)
+- `DELETE /auth/sessions/{id}` — log out one session
+- `POST /auth/sessions/revoke-others` — log out all sessions except the current one
+
+In session mode the middleware lets through the page shell (everything outside `/api`, except `/docs` and `/openapi.json`) and `/api/auth/login|status|logout`; everything else, the WebSocket included, needs a valid session cookie or a correct Basic Authorization header (for scripts). Its 401 (`{"detail": "Not logged in"}`) has no `WWW-Authenticate`, so browsers don't show their dialog. Sessions slide: use extends `expires_at` (written at most once a minute per session).
+
 ### Health
 - `GET /health`
 
@@ -392,6 +403,7 @@ Main tables:
 - `contact_telemetry_history` (time-series LPP telemetry snapshots for tracked contacts; same schema as repeater table)
 - `fanout_configs` (MQTT, bot, webhook, Apprise, Pushbullet, Pushover, SQS integration configs)
 - `push_subscriptions` (Web Push browser subscriptions with delivery metadata; UNIQUE on endpoint)
+- `auth_sessions` (migration 082: session-login sessions; `token_hash` = SHA-256 of the cookie value, never the cookie itself; `id` is a short public id for listing/revoking; expired rows are purged on each login)
 - `server_passwords` (migration 081: saved repeater/room passwords, one row per contact, deleted with the contact. `ciphertext` is a PyNaCl SecretBox under BLAKE2b(contact key, key = radio private key, person `remoteterm-pw-v1`), so the database alone reveals nothing; `radio_public_key` only explains why a password saved under another radio identity no longer decrypts. Logins can't use a hash because the real password must be sent to the server. Passwords never go back to the frontend.)
 - `app_settings` (includes `vapid_private_key` and `vapid_public_key` for Web Push VAPID signing)
 
@@ -432,7 +444,7 @@ Note: MQTT, community MQTT, and bot configs were migrated to the `fanout_configs
 
 ## Security Posture (intentional)
 
-- No per-user authn/authz model; optionally, operators may enable app-wide HTTP Basic auth for both HTTP and WS entrypoints.
+- No per-user authn/authz model; optionally, operators may enable app-wide HTTP Basic auth, or a session login for that one account (`MESHCORE_AUTH_MODE=session`), for both HTTP and WS entrypoints.
 - No CORS restriction (`*`).
 - Bot code executes user-provided Python via `exec()`.
 
@@ -496,6 +508,7 @@ tests/
 ├── test_room_routes.py         # Room-server login/status/telemetry/ACL endpoints
 ├── test_rx_log_data.py         # on_rx_log_data event handler integration
 ├── test_security.py            # Optional Basic Auth middleware / config behavior
+├── test_session_auth.py        # Session login: middleware, login/logout/throttle, sessions API
 ├── test_send_messages.py       # Outgoing messages, bot triggers, concurrent sends
 ├── test_settings_router.py     # Settings endpoints, advert validation
 ├── test_push_send.py           # Web Push send/dispatch

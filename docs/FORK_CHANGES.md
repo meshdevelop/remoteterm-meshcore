@@ -25,10 +25,12 @@ pull requests, each section below is written so it can be used as the body of an
 | 11 | `meshcore://` contact link field in New Contact | always on | [→](#11-meshcore-contact-link-field) |
 | 12 | Repeater/room passwords saved encrypted on the server instead of in the browser | always on | [→](#12-saved-repeater-and-room-passwords) |
 | 13 | Packet Filter pane in the repeater dashboard (DMC firmware) | loaded on demand | [→](#13-packet-filter-pane) |
+| 14 | Login page with sessions instead of the browser's Basic auth dialog | off (`MESHCORE_AUTH_MODE=basic`) | [→](#14-session-login) |
+| 15 | Service worker only while web push is in use | always on | [→](#15-service-worker-only-for-web-push) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from items 9 (restart behaviour), 10,
-11 and 12.
+11, 12 and 15.
 
 ### Fit with upstream's guiding principles
 
@@ -41,7 +43,7 @@ With all settings at their defaults the fork behaves like upstream, apart from i
 
 ### Notes for merging
 
-- **Migration numbers.** This fork uses migrations `_070` – `_078` and `_081` for its own columns and tables. Upstream's
+- **Migration numbers.** This fork uses migrations `_070` – `_078`, `_081` and `_082` for its own columns and tables. Upstream's
   `_070_reach_settings` and `_071_summary_providers` were renumbered to `_079` and `_080` here (both are
   idempotent, so the order doesn't matter for existing databases). If upstream takes these changes, the fork's
   migrations need new numbers after upstream's latest one.
@@ -291,6 +293,33 @@ loop check on the fork's firmware.
 
 **API.** `POST /contacts/{key}/repeater/filter`, `POST /contacts/{key}/repeater/filter-details`.
 
+## 14. Session login
+
+**Problem.** HTTP Basic auth relies on the browser's own login dialog. Safari saves the password from that dialog
+but doesn't reliably fill it in again, so it has to be typed after every browser restart; there is no way to log
+out, or to see which devices have access.
+
+**What it does.** With `MESHCORE_AUTH_MODE=session` (same `MESHCORE_BASIC_AUTH_USERNAME` / `_PASSWORD`),
+RemoteTerm shows its own login page. A successful login sets a session cookie (HttpOnly, SameSite=Strict, Secure on
+HTTPS) that stays valid for `MESHCORE_AUTH_SESSION_DAYS` (default 30) after the last use.
+
+- Sessions are stored server-side (`auth_sessions`), only as a SHA-256 of the cookie value.
+- Settings → Login & Sessions lists the active sessions (browser, address, last used, expiry) with "Log out" per
+  session and "Log out all other sessions".
+- After 5 failed logins from one address in 15 minutes, that address has to wait.
+- The page shell stays public (it holds no data); the API and WebSocket need a session. A correct Basic
+  Authorization header is still accepted for scripts, but browsers never get the Basic auth dialog.
+- `basic` (the default) keeps upstream behaviour.
+
+**API.** `/api/auth/login`, `/logout`, `/status`, `/sessions`, `DELETE /sessions/{id}`,
+`/sessions/revoke-others`. **Migration.** `_082`.
+
+## 15. Service worker only for web push
+
+With any registered service worker, Safari restores a tab after a browser restart without showing the Basic auth
+dialog and displays the bare 401 body instead. The service worker is now registered only while the browser has a web
+push subscription, and removed otherwise; its no-op `fetch` handler is gone too.
+
 ---
 
 ## Suggested upstream issues
@@ -309,5 +338,6 @@ order (later ones build on earlier ones):
 8. Home Assistant per-channel counters (section 9, first part)
 9. Saved repeater and room passwords (section 12) — independent of everything else
 10. Packet Filter pane (section 13) — useful for anyone running DMC repeater firmware
+11. Session login (section 14) and the service worker change (section 15)
 
 Each issue can link to the relevant commits in this fork as a reference implementation.

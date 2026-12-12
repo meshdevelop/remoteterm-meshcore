@@ -69,6 +69,8 @@ frontend/src/
 │   ├── useEntranceSettled.ts       # Defers entrance animation work until layout settles
 │   └── useRememberedServerPassword.ts # Repeater/room login credentials: saved (encrypted) password on the server, session-only typed password, migration of old plain-text localStorage passwords
 ├── components/
+│   ├── AuthGate.tsx            # Wraps the app in main.tsx: login page when session login is on and there is no session (GET /api/auth/status); back to it on AUTH_REQUIRED_EVENT
+│   ├── LoginPage.tsx           # Session login form (autocomplete username/current-password for password managers); reloads on success
 │   ├── AppShell.tsx            # App-shell layout: slots for status, sidebar, panes, modals; lazy-pane mount gating
 │   ├── ConversationPane.tsx    # Active conversation surface selection (map/raw/trace/repeater/room/chat/empty)
 │   ├── visualizer/
@@ -159,6 +161,7 @@ frontend/src/
 │   │   ├── SettingsRadioAppSection.tsx    # Radio-App Management: tracked telemetry, contact management, blocked lists
 │   │   ├── SettingsDatabaseSection.tsx   # Database: DB size, storage cleanup, auto-decrypt
 │   │   ├── SettingsStatisticsSection.tsx # Read-only mesh network stats (incl. region-scope adoption)
+│   │   ├── SettingsSessionsSection.tsx  # Login & Sessions: log out, active sessions with per-session log out (session login), setup hint otherwise
 │   │   ├── SettingsAboutSection.tsx     # Version, author, license, links
 │   │   ├── ThemeSelector.tsx           # Color theme picker
 │   │   └── BulkDeleteContactsModal.tsx # Bulk contact deletion dialog
@@ -359,7 +362,7 @@ Supported routes:
 - `#contact/{publicKey}`
 - `#contact/{publicKey}/{label}`
 
-Where `{section}` is one of `radio`, `local`, `radio-app`, `database`, `fanout`, `statistics`, or `about`.
+Where `{section}` is one of `radio`, `local`, `radio-app`, `database`, `fanout`, `statistics`, `sessions`, or `about`.
 
 Legacy name-based channel/contact hashes are still accepted for compatibility.
 
@@ -535,7 +538,7 @@ Traffic and sender figures use different denominators (all channels vs. decrypta
 
 ## Security Posture (intentional)
 
-- No authentication UI.
+- No authentication UI by default. With `MESHCORE_AUTH_MODE=session` the backend serves a login page flow: `AuthGate` + `LoginPage`, and `fetchJson` fires `AUTH_REQUIRED_EVENT` on a `401 {"detail": "Not logged in"}` so an ended session returns to the login page.
 - Frontend assumes trusted network usage.
 - Bot editor intentionally allows arbitrary backend bot code configuration.
 

@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     skip_post_connect_sync: bool = False
     basic_auth_username: str = ""
     basic_auth_password: str = ""
+    # "basic": the browser's HTTP Basic auth dialog (upstream behaviour).
+    # "session": a login page with a session cookie; uses the same username/password.
+    auth_mode: Literal["basic", "session"] = "basic"
+    auth_session_days: int = Field(default=30, ge=1, le=365)
     vapid_subject: str = "mailto:noreply@meshcore.local"
 
     @model_validator(mode="after")
@@ -54,6 +58,11 @@ class Settings(BaseSettings):
                 "MESHCORE_BASIC_AUTH_USERNAME and MESHCORE_BASIC_AUTH_PASSWORD "
                 "must be set together."
             )
+        if self.auth_mode == "session" and not self.basic_auth_enabled:
+            raise ValueError(
+                "MESHCORE_AUTH_MODE=session needs MESHCORE_BASIC_AUTH_USERNAME and "
+                "MESHCORE_BASIC_AUTH_PASSWORD (the login credentials)."
+            )
         return self
 
     @property
@@ -67,6 +76,11 @@ class Settings(BaseSettings):
     @property
     def basic_auth_enabled(self) -> bool:
         return bool(self.basic_auth_username and self.basic_auth_password)
+
+    @property
+    def session_auth_enabled(self) -> bool:
+        """Login page + session cookie instead of the browser's Basic auth dialog."""
+        return self.basic_auth_enabled and self.auth_mode == "session"
 
     @property
     def basic_auth_partially_configured(self) -> bool:
