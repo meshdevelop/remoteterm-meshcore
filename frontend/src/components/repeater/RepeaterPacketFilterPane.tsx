@@ -23,6 +23,11 @@ function typeList(types: FilterTypeCount[], render: (t: FilterTypeCount) => stri
   return types.map((t) => `${t.name} ${render(t)}`).join(' · ');
 }
 
+/** The repeater sends 5 decimals; drop trailing zeroes (52.37000 → 52.37). */
+function formatCoordinate(value: number): string {
+  return String(Number(value.toFixed(5)));
+}
+
 function OnOffBadge({ on, label }: { on: boolean | null; label?: string }) {
   if (on == null) return <NoReply />;
   return (
@@ -204,7 +209,17 @@ export function PacketFilterPane({
                       <OnOffBadge on={geo.enabled} />
                       {geo.active === false && <span>inactive</span>}
                       {geo.judged != null && <span>of {geo.judged.toLocaleString()} judged</span>}
-                      {geo.radius_km != null && <span>· {geo.radius_km} km</span>}
+                      {geo.radius_km != null && (
+                        <span>
+                          · {geo.radius_km} km
+                          {geo.lat != null && geo.lon != null && (
+                            <>
+                              {' '}
+                              around {formatCoordinate(geo.lat)}, {formatCoordinate(geo.lon)}
+                            </>
+                          )}
+                        </span>
+                      )}
                       {geo.list_size != null && (
                         <span>· list {geo.list_size.toLocaleString()}</span>
                       )}

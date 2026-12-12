@@ -87,6 +87,7 @@ describe('PacketFilterPane', () => {
     expect(within(row('1-byte path')).getByText('7')).toBeInTheDocument();
     expect(within(row('Geofence')).getByText('4')).toBeInTheDocument();
     expect(within(row('Geofence')).getByText('of 6 judged')).toBeInTheDocument();
+    expect(within(row('Geofence')).getByText(/15 km around 52\.37, 4\.9$/)).toBeInTheDocument();
     expect(within(row('Loop')).getByText('3')).toBeInTheDocument();
     expect(screen.getByText(/Hop limits: REQ 8 · GRP_TXT 16/)).toBeInTheDocument();
     // No total: one packet can be counted by several rules.
@@ -104,6 +105,11 @@ describe('PacketFilterPane', () => {
     const table = screen.getByRole('table', { name: 'Packet filter drops' });
     expect(within(table).queryByText('Geofence')).not.toBeInTheDocument();
     expect(within(table).queryByText('Loop')).not.toBeInTheDocument();
+  });
+
+  it('leaves the centre out when no circle is set', () => {
+    renderPane({ ...shed, geo: { ...shed.geo!, lat: null, lon: null, radius_km: null } });
+    expect(within(row('Geofence')).queryByText(/km/)).not.toBeInTheDocument();
   });
 
   it('shows no reply for missing values', () => {
