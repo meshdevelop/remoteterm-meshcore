@@ -64,6 +64,62 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   });
 }
 
+// The service worker is registered only while this browser has a push
+// subscription. Any registered service worker makes Safari load a restored tab
+// without showing the HTTP Basic auth dialog (the page shows the bare 401
+// body), so browsers that don't use push must not have one.
+const SERVICE_WORKER_URL = './sw.js';
+
+function serviceWorkerAvailable(): boolean {
+  return window.isSecureContext && 'serviceWorker' in navigator;
+}
+
+/** Register the service worker (for subscribing) and wait until it is active. */
+async function ensureServiceWorker(timeoutMs: number): Promise<ServiceWorkerRegistration> {
+  await navigator.serviceWorker.register(SERVICE_WORKER_URL);
+  return withTimeout(navigator.serviceWorker.ready, timeoutMs, 'Service worker activation');
+}
+
+/** The current registration, without creating one. */
+async function existingRegistration(): Promise<ServiceWorkerRegistration | null> {
+  if (!serviceWorkerAvailable()) return null;
+  return (await navigator.serviceWorker.getRegistration()) ?? null;
+}
+
+async function currentPushSubscription(): Promise<PushSubscription | null> {
+  const reg = await existingRegistration();
+  return reg?.pushManager ? await reg.pushManager.getSubscription() : null;
+}
+
+/** Unsubscribe this browser from push and remove the service worker. */
+async function removePushAndServiceWorker(): Promise<void> {
+  const reg = await existingRegistration();
+  if (!reg) return;
+  const sub = reg.pushManager ? await reg.pushManager.getSubscription() : null;
+  if (sub) await sub.unsubscribe();
+  await reg.unregister();
+}
+
+/**
+ * On page load: keep (and update) the service worker only when this browser has
+ * a push subscription; otherwise remove any registration left from before.
+ */
+export async function syncServiceWorkerRegistration(): Promise<void> {
+  if (!serviceWorkerAvailable()) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return;
+    const sub = reg.pushManager ? await reg.pushManager.getSubscription() : null;
+    if (sub) {
+      await navigator.serviceWorker.register(SERVICE_WORKER_URL);
+    } else {
+      await reg.unregister();
+    }
+  } catch (err) {
+    console.warn('Service worker check failed:', err);
+  }
+}
+
 function uint8ArraysEqual(a: Uint8Array | null, b: Uint8Array): boolean {
   if (!a || a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -138,8 +194,7 @@ export function usePushSubscription(): PushSubscriptionState {
       // Check if THIS browser has an active push subscription and match it
       // to a backend record.  Use a timeout so we don't hang forever when the
       // service worker failed to install (e.g. mobile + self-signed cert).
-      withTimeout(navigator.serviceWorker.ready, 1_000, 'Service worker activation')
-        .then((reg) => reg.pushManager.getSubscription())
+      currentPushSubscription()
         .then(async (sub) => {
           const existing = await subsPromise;
           reconcileCurrentSubscription(existing, sub?.endpoint ?? null);
@@ -157,12 +212,7 @@ export function usePushSubscription(): PushSubscriptionState {
   const refreshSubscriptions = useCallback(async () => {
     try {
       const subs = await api.getPushSubscriptions();
-      const reg = await withTimeout(
-        navigator.serviceWorker.ready,
-        10_000,
-        'Service worker activation'
-      );
-      const sub = await reg.pushManager.getSubscription();
+      const sub = await currentPushSubscription().catch(() => null);
       reconcileCurrentSubscription(subs, sub?.endpoint ?? null);
       return subs;
     } catch {
@@ -187,11 +237,7 @@ export function usePushSubscription(): PushSubscriptionState {
       vapidKeyRef.current = resp.public_key;
       const vapidKeyBytes = urlBase64ToUint8Array(resp.public_key);
 
-      const reg = await withTimeout(
-        navigator.serviceWorker.ready,
-        3_000,
-        'Service worker activation'
-      );
+      const reg = await ensureServiceWorker(3_000);
       let pushSub = await reg.pushManager.getSubscription();
       const existingKeyBytes = getApplicationServerKeyBytes(pushSub?.options?.applicationServerKey);
       const requiresRecreate =
@@ -235,9 +281,7 @@ export function usePushSubscription(): PushSubscriptionState {
   const unsubscribe = useCallback(async () => {
     setLoading(true);
     try {
-      const reg = await navigator.serviceWorker.ready;
-      const pushSub = await reg.pushManager.getSubscription();
-      if (pushSub) await pushSub.unsubscribe();
+      await removePushAndServiceWorker();
 
       if (currentSubscriptionId) {
         await api.deletePushSubscription(currentSubscriptionId).catch(() => {});
@@ -274,9 +318,7 @@ export function usePushSubscription(): PushSubscriptionState {
       if (subscriptionId === currentSubscriptionId) {
         setCurrentSubscriptionId(null);
         try {
-          const reg = await navigator.serviceWorker.ready;
-          const pushSub = await reg.pushManager.getSubscription();
-          if (pushSub) await pushSub.unsubscribe();
+          await removePushAndServiceWorker();
         } catch {
           // best effort
         }

@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { usePushSubscription } from '../hooks/usePushSubscription';
+import { syncServiceWorkerRegistration, usePushSubscription } from '../hooks/usePushSubscription';
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -54,6 +54,23 @@ describe('usePushSubscription', () => {
   };
   let getSubscriptionMock: ReturnType<typeof vi.fn>;
   let subscribeMock: ReturnType<typeof vi.fn>;
+  let registered: boolean;
+  let registration: {
+    pushManager: { getSubscription: ReturnType<typeof vi.fn>; subscribe: ReturnType<typeof vi.fn> };
+    unregister: ReturnType<typeof vi.fn>;
+  };
+  let registerMock: ReturnType<typeof vi.fn>;
+
+  function installServiceWorkerMock(ready: Promise<unknown>) {
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        ready,
+        register: registerMock,
+        getRegistration: vi.fn(async () => (registered ? registration : undefined)),
+      },
+    });
+  }
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -99,17 +116,20 @@ describe('usePushSubscription', () => {
       configurable: true,
       value: function Notification() {},
     });
-    Object.defineProperty(navigator, 'serviceWorker', {
-      configurable: true,
-      value: {
-        ready: Promise.resolve({
-          pushManager: {
-            getSubscription: getSubscriptionMock,
-            subscribe: subscribeMock,
-          },
-        }),
-      },
+    // This browser starts out subscribed, so its service worker is registered.
+    registered = true;
+    registration = {
+      pushManager: { getSubscription: getSubscriptionMock, subscribe: subscribeMock },
+      unregister: vi.fn(async () => {
+        registered = false;
+        return true;
+      }),
+    };
+    registerMock = vi.fn(async () => {
+      registered = true;
+      return registration;
     });
+    installServiceWorkerMock(Promise.resolve(registration));
 
     mocks.api.getPushConversations.mockResolvedValue([]);
     mocks.api.getPushSubscriptions.mockResolvedValue([
@@ -152,12 +172,7 @@ describe('usePushSubscription', () => {
 
   it('times out and shows a toast when service worker never activates', async () => {
     // Replace serviceWorker.ready with a promise that never resolves
-    Object.defineProperty(navigator, 'serviceWorker', {
-      configurable: true,
-      value: {
-        ready: new Promise(() => {}),
-      },
-    });
+    installServiceWorkerMock(new Promise(() => {}));
 
     const { result } = renderHook(() => usePushSubscription());
 
@@ -228,5 +243,62 @@ describe('usePushSubscription', () => {
       label: expect.any(String),
     });
     expect(result.current.currentSubscriptionId).toBe('sub-2');
+  });
+
+  it('registers the service worker only when subscribing', async () => {
+    activeSubscription = null;
+    registered = false;
+    mocks.api.getPushSubscriptions.mockResolvedValue([]);
+
+    const { result } = renderHook(() => usePushSubscription());
+    await waitFor(() => expect(result.current.isSupported).toBe(true));
+    expect(registerMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.subscribe();
+    });
+
+    expect(registerMock).toHaveBeenCalledWith('./sw.js');
+    expect(subscribeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes the service worker when unsubscribing', async () => {
+    const subscription = activeSubscription!;
+    const { result } = renderHook(() => usePushSubscription());
+    await waitFor(() => expect(result.current.currentSubscriptionId).toBe('sub-1'));
+
+    await act(async () => {
+      await result.current.unsubscribe();
+    });
+
+    expect(subscription.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(registration.unregister).toHaveBeenCalledTimes(1);
+    expect(mocks.api.deletePushSubscription).toHaveBeenCalledWith('sub-1');
+  });
+
+  describe('syncServiceWorkerRegistration', () => {
+    it('removes a service worker without a push subscription', async () => {
+      activeSubscription = null;
+
+      await syncServiceWorkerRegistration();
+
+      expect(registration.unregister).toHaveBeenCalledTimes(1);
+      expect(registerMock).not.toHaveBeenCalled();
+    });
+
+    it('keeps and updates the service worker while push is in use', async () => {
+      await syncServiceWorkerRegistration();
+
+      expect(registration.unregister).not.toHaveBeenCalled();
+      expect(registerMock).toHaveBeenCalledWith('./sw.js');
+    });
+
+    it('does not register one when there is none', async () => {
+      registered = false;
+
+      await syncServiceWorkerRegistration();
+
+      expect(registerMock).not.toHaveBeenCalled();
+    });
   });
 });

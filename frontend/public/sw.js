@@ -1,4 +1,5 @@
-/* Service worker for Web Push notifications. */
+/* Service worker for Web Push notifications. Only registered while this browser
+   has a push subscription (see usePushSubscription.ts). */
 
 self.addEventListener("install", () => {
   self.skipWaiting();
