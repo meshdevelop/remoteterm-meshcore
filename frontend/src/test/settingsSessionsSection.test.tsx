@@ -87,15 +87,18 @@ describe('SettingsSessionsSection', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('logs out this browser with the button at the top only', async () => {
+  it('has one log out button per session, none at the top', async () => {
     render(<SettingsSessionsSection />);
 
     await screen.findByRole('list', { name: 'Active sessions' });
-    expect(
-      screen.queryByRole('button', { name: 'Log out Safari on macOS' })
-    ).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^Log out Safari/ })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Log out' })).not.toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
+  it('logs out this browser through logout', async () => {
+    render(<SettingsSessionsSection />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Log out Safari on macOS' }));
 
     await waitFor(() => expect(mockApi.logout).toHaveBeenCalledTimes(1));
     expect(mockApi.revokeAuthSession).not.toHaveBeenCalled();

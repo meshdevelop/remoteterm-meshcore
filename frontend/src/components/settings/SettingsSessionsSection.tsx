@@ -75,6 +75,10 @@ export function SettingsSessionsSection({ className }: { className?: string }) {
   };
 
   const revoke = async (session: AuthSessionInfo) => {
+    if (session.current) {
+      await logOutHere();
+      return;
+    }
     setBusy(true);
     try {
       await api.revokeAuthSession(session.id);
@@ -118,15 +122,10 @@ export function SettingsSessionsSection({ className }: { className?: string }) {
       {status && status.mode !== 'session' && <NotSessionMode mode={status.mode} />}
       {status && status.mode === 'session' && (
         <div className="space-y-5">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-[0.8125rem] text-muted-foreground">
-              Logged in as <span className="text-foreground font-medium">{status.username}</span>. A
-              session stays valid for {status.session_days} days after its last use.
-            </p>
-            <Button variant="outline" size="sm" onClick={() => void logOutHere()} disabled={busy}>
-              Log out
-            </Button>
-          </div>
+          <p className="text-[0.8125rem] text-muted-foreground">
+            Logged in as <span className="text-foreground font-medium">{status.username}</span>. A
+            session stays valid for {status.session_days} days after its last use.
+          </p>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-3">
@@ -162,18 +161,15 @@ export function SettingsSessionsSection({ className }: { className?: string }) {
                       {formatDate(session.created_at)} · expires {formatDate(session.expires_at)}
                     </div>
                   </div>
-                  {/* This browser logs out with the button above. */}
-                  {!session.current && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void revoke(session)}
-                      disabled={busy}
-                      aria-label={`Log out ${describeUserAgent(session.user_agent)}`}
-                    >
-                      Log out
-                    </Button>
-                  )}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void revoke(session)}
+                    disabled={busy}
+                    aria-label={`Log out ${describeUserAgent(session.user_agent)}`}
+                  >
+                    Log out
+                  </Button>
                 </li>
               ))}
             </ul>
