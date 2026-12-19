@@ -1139,6 +1139,26 @@ describe('RepeaterDashboard', () => {
       expect(await screen.findByText('Commands via Wi-Fi, 192.168.18.58')).toBeInTheDocument();
     });
 
+    it('re-reads the state after a console command, e.g. start ota closing the session', async () => {
+      mockHook.loggedIn = true;
+      vi.mocked(api.getRepeaterLan).mockResolvedValue({ ...LAN_OFF, enabled: true });
+      const { rerender } = render(<RepeaterDashboard {...defaultProps} />);
+      expect(await screen.findByText('Commands via Wi-Fi, 192.168.18.58')).toBeInTheDocument();
+
+      mockHook.consoleLoading = true;
+      rerender(<RepeaterDashboard {...defaultProps} />);
+      vi.mocked(api.getRepeaterLan).mockResolvedValue({
+        ...LAN_OFF,
+        enabled: true,
+        detail: 'closed for `start ota`; LoRa only until you connect again',
+      });
+      mockHook.consoleLoading = false;
+      rerender(<RepeaterDashboard {...defaultProps} />);
+
+      expect(await screen.findByText(/Using LoRa: closed for `start ota`/)).toBeInTheDocument();
+      expect(api.connectRepeaterLan).toHaveBeenCalledTimes(1); // no automatic reconnect
+    });
+
     it('does nothing before login', async () => {
       vi.mocked(api.getRepeaterLan).mockResolvedValue({ ...LAN_OFF, enabled: true });
       render(<RepeaterDashboard {...defaultProps} />);

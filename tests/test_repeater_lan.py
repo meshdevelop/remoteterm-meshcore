@@ -1,7 +1,7 @@
 """LAN access to repeaters through the firmware's web config portal."""
 
 import json
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -411,3 +411,40 @@ class TestLanTelemetry:
         assert portal.batches[-1] == list(repeater_lan.LAN_STATUS_COMMANDS)
         # Recorded like a LoRa fetch, so history and fanout keep working.
         assert len(response.telemetry_history) == 1
+
+
+class TestPortalFreeingCommands:
+    @pytest.mark.asyncio
+    async def test_start_ota_closes_session_and_stops_portal_first(self, portal):
+        from app.routers.server_control import send_contact_cli_command
+
+        repeater_lan.remember_password(KEY, PASSWORD)
+        fake, sent = _lora({"get link.status": LINK_OK, "start webconfig": STARTED})
+        with patch("app.routers.server_control.batch_cli_fetch", fake):
+            await repeater_lan.connect(_contact())
+            lora = MagicMock(side_effect=RuntimeError("LoRa path reached"))
+            with patch("app.routers.server_control.radio_manager.radio_operation", lora):
+                with pytest.raises(RuntimeError, match="LoRa path reached"):
+                    await send_contact_cli_command(_contact(), "start ota", operation_name="t")
+        assert sent[-1] == "stop webconfig"
+        assert portal.logged_out
+        assert repeater_lan.get_session(KEY) is None
+        assert "start ota" in (repeater_lan.get_detail(KEY) or "")
+        # Panes now use LoRa.
+        assert await repeater_lan.run_commands(_contact(), ["ver"]) is None
+
+    @pytest.mark.asyncio
+    async def test_stop_webconfig_closes_session_without_second_stop(self, portal):
+        repeater_lan.remember_password(KEY, PASSWORD)
+        fake, sent = _lora({"get link.status": LINK_OK, "start webconfig": STARTED})
+        with patch("app.routers.server_control.batch_cli_fetch", fake):
+            await repeater_lan.connect(_contact())
+            await repeater_lan.release_for_command(_contact(), "stop webconfig")
+        assert "stop webconfig" not in sent
+        assert repeater_lan.get_session(KEY) is None
+
+    @pytest.mark.asyncio
+    async def test_other_commands_keep_session(self, portal):
+        await TestRunCommands()._connected(portal)
+        await repeater_lan.release_for_command(_contact(), "get radio")
+        assert repeater_lan.get_session(KEY) is not None

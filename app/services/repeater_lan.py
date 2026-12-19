@@ -466,7 +466,29 @@ async def _connect(contact: Contact, key: str, server_passwords: Any) -> LanSess
     )
 
 
-async def disconnect(contact: Contact) -> None:
+def frees_portal(command: str) -> bool:
+    """Commands that take port 80 from the portal or stop it (sent over LoRa)."""
+    cmd = command.strip()
+    return cmd.startswith(("start ota", "stop webconfig"))
+
+
+async def release_for_command(contact: Contact, command: str) -> None:
+    """Close the LAN session before a console command that frees the portal.
+
+    ``start ota`` needs port 80, which the portal holds: the session is closed (and
+    the portal stopped if RemoteTerm started it) so the command can work. For
+    ``stop webconfig`` the command itself stops it. Either way the dashboard stays
+    on LoRa until the user connects again.
+    """
+    if not frees_portal(command) or get_session(contact.public_key) is None:
+        return
+    await disconnect(contact, stop_portal=not command.strip().startswith("stop webconfig"))
+    _details[contact.public_key.lower()] = (
+        f"closed for `{command.strip()}`; LoRa only until you connect again"
+    )
+
+
+async def disconnect(contact: Contact, *, stop_portal: bool = True) -> None:
     """Log out and, when RemoteTerm started it, stop the portal again (over LoRa)."""
     key = contact.public_key.lower()
     session = _sessions.pop(key, None)
@@ -480,7 +502,7 @@ async def disconnect(contact: Contact) -> None:
         except httpx.HTTPError:
             pass
     logger.info("LAN session to repeater %s closed", key[:12])
-    if session.started_by_us:
+    if session.started_by_us and stop_portal:
         await _stop_over_lora(contact)
 
 

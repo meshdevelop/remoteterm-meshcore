@@ -347,7 +347,9 @@ without a usable CLI equivalent (a CLI reply is at most 160 characters) and stay
 `clock sync`, `get acl`, `log` and `start ota`, which the portal refuses. Any failure falls back to LoRa.
 
 The session is closed on logout, on leaving the dashboard or closing the page, and after 20 minutes without use.
-`stop webconfig` is sent only when RemoteTerm started the portal. Notes: the portal has one login at a time, so a
+`stop webconfig` is sent only when RemoteTerm started the portal. Typing `start ota` in the console (it needs port 80,
+which the portal holds) first closes the session and stops the portal if RemoteTerm started it; typing `stop webconfig`
+closes the session too. The dashboard then stays on LoRa until **Connect** is clicked. Notes: the portal has one login at a time, so a
 browser on the portal page gets logged out (RemoteTerm logs in again when it is the one thrown out); the traffic is
 plain HTTP, so only private addresses are used. **Migration.** `_083`.
 

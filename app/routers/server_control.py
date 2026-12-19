@@ -613,6 +613,7 @@ async def send_contact_cli_command(
     """Send a CLI command to a server-capable contact and return the text response."""
     label = get_server_contact_label(contact)
 
+    await repeater_lan.release_for_command(contact, command)
     lan_replies = await repeater_lan.run_commands(contact, [command])
     if lan_replies is not None:
         return CommandResponse(command=command, response=lan_replies[0], via="lan")
