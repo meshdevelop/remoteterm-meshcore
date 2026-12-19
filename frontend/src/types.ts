@@ -623,6 +623,19 @@ export interface CommandResponse {
   command: string;
   response: string;
   sender_timestamp: number | null;
+  /** "lan" when the command ran over the repeater's web config portal */
+  via?: string | null;
+}
+
+/** LAN access to a repeater's CLI through its web config portal */
+export interface RepeaterLanStatus {
+  enabled: boolean;
+  connected: boolean;
+  ip: string | null;
+  medium: string | null;
+  started_by_us: boolean;
+  /** Why the last connect failed or the session was dropped */
+  detail: string | null;
 }
 
 // --- Granular repeater endpoint types ---

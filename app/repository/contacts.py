@@ -511,6 +511,10 @@ class ContactRepository:
                 "DELETE FROM server_passwords WHERE public_key = ?", (normalized,)
             ):
                 pass
+            async with conn.execute(
+                "DELETE FROM repeater_lan_settings WHERE public_key = ?", (normalized,)
+            ):
+                pass
 
     @staticmethod
     async def update_last_contacted(public_key: str, timestamp: int | None = None) -> None:

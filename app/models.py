@@ -655,6 +655,25 @@ class RepeaterLoginRequest(BaseModel):
     )
 
 
+class RepeaterLanStatus(BaseModel):
+    """LAN access to a repeater's CLI through its web config portal."""
+
+    enabled: bool = Field(description="The user switched LAN access on for this repeater")
+    connected: bool = Field(description="A web config session is open")
+    ip: str | None = Field(default=None, description="Repeater LAN address while connected")
+    medium: str | None = Field(default=None, description='"wifi" or "ethernet" when known')
+    started_by_us: bool = Field(
+        default=False, description="RemoteTerm started the portal and stops it when done"
+    )
+    detail: str | None = Field(
+        default=None, description="Why the last connect failed or the session was dropped"
+    )
+
+
+class RepeaterLanUpdate(BaseModel):
+    enabled: bool
+
+
 class RepeaterLoginResponse(BaseModel):
     """Response from repeater login."""
 
@@ -1074,6 +1093,9 @@ class CommandResponse(BaseModel):
     response: str = Field(description="Response from the repeater")
     sender_timestamp: int | None = Field(
         default=None, description="Timestamp from the repeater's response"
+    )
+    via: str | None = Field(
+        default=None, description='"lan" when the command ran over the web config portal'
     )
 
 

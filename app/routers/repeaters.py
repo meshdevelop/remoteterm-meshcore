@@ -16,6 +16,8 @@ from app.models import (
     RepeaterAdvertIntervalsResponse,
     RepeaterFilterDetailsResponse,
     RepeaterFilterResponse,
+    RepeaterLanStatus,
+    RepeaterLanUpdate,
     RepeaterLoginRequest,
     RepeaterLoginResponse,
     RepeaterLppTelemetryResponse,
@@ -30,6 +32,7 @@ from app.models import (
     TelemetryHistoryEntry,
 )
 from app.repository import ContactRepository, RepeaterTelemetryRepository
+from app.repository.repeater_lan_settings import RepeaterLanSettingsRepository
 from app.routers.contacts import _ensure_on_radio, _resolve_contact_or_404
 from app.routers.server_control import (
     apply_remember_password,
@@ -40,7 +43,7 @@ from app.routers.server_control import (
     resolve_login_password,
     send_contact_cli_command,
 )
-from app.services import repeater_filter, server_passwords
+from app.services import repeater_filter, repeater_lan, server_passwords
 from app.services.radio_runtime import radio_runtime as radio_manager
 
 logger = logging.getLogger(__name__)
@@ -95,7 +98,69 @@ async def repeater_login(public_key: str, request: RepeaterLoginRequest) -> Repe
         suspend_auto_fetch=True,
     ) as mc:
         response = await prepare_repeater_connection(mc, contact, password)
+    if response.authenticated and password:
+        # In memory only: the LAN login to the web config portal needs it.
+        repeater_lan.remember_password(contact.public_key, password)
     return await apply_remember_password(contact, request, response)
+
+
+async def _lan_status(public_key: str) -> RepeaterLanStatus:
+    session = repeater_lan.get_session(public_key)
+    return RepeaterLanStatus(
+        enabled=await RepeaterLanSettingsRepository.is_enabled(public_key),
+        connected=session is not None,
+        ip=session.ip if session else None,
+        medium=session.medium if session else None,
+        started_by_us=session.started_by_us if session else False,
+        detail=repeater_lan.get_detail(public_key),
+    )
+
+
+@router.get("/{public_key}/repeater/lan", response_model=RepeaterLanStatus)
+async def get_repeater_lan(public_key: str) -> RepeaterLanStatus:
+    """LAN access switch and session state for a repeater."""
+    contact = await _resolve_contact_or_404(public_key)
+    _require_repeater(contact)
+    return await _lan_status(contact.public_key)
+
+
+@router.put("/{public_key}/repeater/lan", response_model=RepeaterLanStatus)
+async def set_repeater_lan(public_key: str, request: RepeaterLanUpdate) -> RepeaterLanStatus:
+    """Switch LAN access on or off; off also closes an open session."""
+    contact = await _resolve_contact_or_404(public_key)
+    _require_repeater(contact)
+    await RepeaterLanSettingsRepository.set_enabled(contact.public_key, request.enabled)
+    if not request.enabled:
+        await repeater_lan.disconnect(contact)
+    return await _lan_status(contact.public_key)
+
+
+@router.post("/{public_key}/repeater/lan/connect", response_model=RepeaterLanStatus)
+async def connect_repeater_lan(public_key: str) -> RepeaterLanStatus:
+    """Open a web config session (discovery and start go over LoRa).
+
+    A failure is not an HTTP error: the response has ``connected: false`` and the
+    reason in ``detail``, and the dashboard keeps using LoRa.
+    """
+    contact = await _resolve_contact_or_404(public_key)
+    _require_repeater(contact)
+    if not await RepeaterLanSettingsRepository.is_enabled(contact.public_key):
+        raise HTTPException(status_code=409, detail="LAN access is off for this repeater")
+    radio_manager.require_connected()
+    try:
+        await repeater_lan.connect(contact)
+    except repeater_lan.LanError:
+        pass  # reason is in the status detail
+    return await _lan_status(contact.public_key)
+
+
+@router.post("/{public_key}/repeater/lan/disconnect", response_model=RepeaterLanStatus)
+async def disconnect_repeater_lan(public_key: str) -> RepeaterLanStatus:
+    """Close the web config session; stops the portal if RemoteTerm started it."""
+    contact = await _resolve_contact_or_404(public_key)
+    _require_repeater(contact)
+    await repeater_lan.disconnect(contact)
+    return await _lan_status(contact.public_key)
 
 
 @router.get("/{public_key}/server-password", response_model=ServerPasswordStatus)

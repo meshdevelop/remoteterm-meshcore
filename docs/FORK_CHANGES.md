@@ -28,6 +28,7 @@ pull requests, each section below is written so it can be used as the body of an
 | 14 | Login page with sessions instead of the browser's Basic auth dialog | off (`MESHCORE_AUTH_MODE=basic`) | [→](#14-session-login) |
 | 15 | Service worker only while web push is in use | always on | [→](#15-service-worker-only-for-web-push) |
 | 16 | LNA status in Radio Settings and next to the noise floor | boards with a switchable LNA | [→](#16-lna-status) |
+| 17 | Repeater CLI over the LAN (web config portal) instead of LoRa | off, per repeater | [→](#17-repeater-cli-over-the-lan) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from items 9 (restart behaviour), 10,
@@ -328,6 +329,24 @@ The Radio Settings batch also sends `get radio.fem.rxgain`. On boards whose firm
 V4) it replies `on` or `off`, shown as an **LNA** row below TX Power. Because the LNA raises the measured noise floor,
 the Telemetry pane then shows `(LNA on)` / `(LNA off)` in grey next to Noise Floor. Boards without a switchable LNA
 (`Error: unsupported`) and older firmware (`Unknown command`) show neither. The state is read only; nothing changes it.
+
+## 17. Repeater CLI over the LAN
+
+Repeaters with Wi-Fi or Ethernet firmware (the MQTT observer builds) serve a web config portal with a CLI endpoint.
+The repeater dashboard has a switch **Use LAN when the repeater has it**, off by default and remembered per repeater:
+a repeater can report a network link that RemoteTerm cannot reach.
+
+When it is on, RemoteTerm after each login asks the repeater over LoRa for `get link.status`, sends `start webconfig`,
+checks that `http://<ip>/api/status` answers with this repeater's node id, and only then logs in with the admin password
+(the one of the last confirmed login, kept in memory, or the saved password). After that the CLI-based panes (Radio
+Settings, Advert Intervals, Node Info, Owner Info, Regions, Packet Filter) and the console run over HTTP: about a second
+per pane, no airtime. Status, Neighbors, ACL and LPP telemetry are binary mesh requests and stay on LoRa, as do
+`clock sync`, `get acl`, `log` and `start ota`, which the portal refuses. Any failure falls back to LoRa.
+
+The session is closed on logout, on leaving the dashboard or closing the page, and after 20 minutes without use.
+`stop webconfig` is sent only when RemoteTerm started the portal. Notes: the portal has one login at a time, so a
+browser on the portal page gets logged out (RemoteTerm logs in again when it is the one thrown out); the traffic is
+plain HTTP, so only private addresses are used. **Migration.** `_083`.
 
 ---
 

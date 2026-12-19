@@ -59,6 +59,7 @@ frontend/src/
 │   ├── useRealtimeAppState.ts      # WebSocket event application and reconnect recovery
 │   ├── useAppShell.ts              # App-shell view state (settings/sidebar/modals/cracker)
 │   ├── useRepeaterDashboard.ts      # Repeater dashboard state (login, panes, console, retries)
+│   ├── useRepeaterLan.ts           # Per-repeater LAN access: switch, connect after login, disconnect on logout/leave/pagehide
 │   ├── useRadioControl.ts          # Radio health/config state, reconnection, mesh discovery sweeps
 │   ├── useAppSettings.ts           # Settings, favorites, preferences migration
 │   ├── useConversationRouter.ts    # URL hash → active conversation routing
@@ -178,7 +179,8 @@ frontend/src/
 │   │   ├── RepeaterOwnerInfoPane.tsx    # Owner info + guest password
 │   │   ├── RepeaterTelemetryHistoryPane.tsx # Historical telemetry chart/table
 │   │   ├── RepeaterActionsPane.tsx      # Send Advert, Sync Clock, Reboot
-│   │   └── RepeaterConsolePane.tsx      # CLI console with history
+│   │   ├── RepeaterConsolePane.tsx      # CLI console with history
+│   │   └── RepeaterLanBar.tsx           # "Use LAN when the repeater has it" switch + session state
 │   └── ui/                     # shadcn/ui primitives
 ├── types/
 │   └── d3-force-3d.d.ts       # Type declarations for d3-force-3d
@@ -461,6 +463,8 @@ For repeater contacts (`type=2`), `ConversationPane.tsx` renders `RepeaterDashbo
 **Login**: `RepeaterLogin` component — password or guest login via `POST /api/contacts/{key}/repeater/login`. The frontend sends exactly one request; the backend internally escalates a timed-out login to one flood retry (see `app/AGENTS.md` § "Server login route escalation"), so a single call may take up to two response windows. Do not add a client-side login retry loop on top — a `LOGIN_FAILED` result means the password was refused, not that the route needs another attempt. With a usable saved password, `RepeaterDashboard` logs in once automatically when the login form would show, at most once per repeater per page load (`savedPasswordAutoLoginTried`); a failed attempt is not repeated and no panes are loaded.
 
 **Dashboard panes** (after login): Telemetry, Node Info, Neighbors, ACL, Radio Settings, Regions, Packet Filter, Advert Intervals, Owner Info — each fetched via granular `POST /api/contacts/{key}/repeater/{pane}` endpoints. The Regions pane prefers the admin CLI hierarchy and falls back to the guest anon flood-allowed names, so its payload carries a `source` of `cli` or `anon`. Panes retry up to 3 times client-side. The Packet Filter pane (`filter`) is in Load All; its `filterDetails` pane is a sub-section ("Packet Filter details", own refresh icon, like Advert Intervals in Radio Settings) fetched only on demand. `Neighbors` depends on the smaller `node-info` fetch for repeater GPS, not the heavier radio-settings batch. Radio Settings shows an LNA row (below TX Power) only when `lna` is `on`/`off`; Telemetry then adds a grey "(LNA on|off)" next to Noise Floor, taken from `paneData.radioSettings` (not shown before Radio Settings is fetched). "Load All" fetches all panes serially (parallel would queue behind the radio lock).
+
+**LAN access**: `RepeaterLanBar` (below the login banner) holds a per-repeater switch, off by default because a repeater can report a network link RemoteTerm cannot reach. When on, `useRepeaterLan` calls `POST …/repeater/lan/connect` once per login and closes the session (`sendBeacon` to `…/lan/disconnect`) on logout, on leaving the dashboard and on `pagehide`. While connected, CLI-based panes and the console run over the portal; the bar is re-read after panes or console commands ran so a dropped session shows "Using LoRa: …" with a Connect button.
 
 **Actions pane**: Send Advert, Sync Clock, Reboot — all send CLI commands via `POST /api/contacts/{key}/command`.
 

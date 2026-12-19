@@ -39,6 +39,7 @@ import type {
   AuthStatus,
   ServerLoginCredentials,
   ServerPasswordStatus,
+  RepeaterLanStatus,
   RepeaterLppTelemetryResponse,
   RepeaterNeighborsResponse,
   RepeaterNodeInfoResponse,
@@ -563,6 +564,27 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(credentials),
     }),
+  getRepeaterLan: (publicKey: string) =>
+    fetchJson<RepeaterLanStatus>(`/contacts/${publicKey}/repeater/lan`),
+  setRepeaterLan: (publicKey: string, enabled: boolean) =>
+    fetchJson<RepeaterLanStatus>(`/contacts/${publicKey}/repeater/lan`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
+  connectRepeaterLan: (publicKey: string) =>
+    fetchJson<RepeaterLanStatus>(`/contacts/${publicKey}/repeater/lan/connect`, {
+      method: 'POST',
+    }),
+  disconnectRepeaterLan: (publicKey: string) =>
+    fetchJson<RepeaterLanStatus>(`/contacts/${publicKey}/repeater/lan/disconnect`, {
+      method: 'POST',
+    }),
+  /** Fire-and-forget disconnect that survives the page being closed */
+  disconnectRepeaterLanBeacon: (publicKey: string) => {
+    const url = `${API_BASE}/contacts/${publicKey}/repeater/lan/disconnect`;
+    if (typeof navigator !== 'undefined' && navigator.sendBeacon?.(url)) return;
+    void fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
+  },
   getServerPasswordStatus: (publicKey: string) =>
     fetchJson<ServerPasswordStatus>(`/contacts/${publicKey}/server-password`),
   deleteServerPassword: (publicKey: string) =>

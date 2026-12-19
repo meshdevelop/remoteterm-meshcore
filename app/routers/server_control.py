@@ -21,7 +21,7 @@ from app.radio_sync import (
     drain_pending_messages,
 )
 from app.routers.contacts import _ensure_on_radio
-from app.services import server_passwords
+from app.services import repeater_lan, server_passwords
 from app.services.radio_runtime import radio_runtime as radio_manager
 
 if TYPE_CHECKING:
@@ -468,6 +468,14 @@ async def batch_cli_fetch(
     """
     results: dict[str, str | None] = {field: None for _, field in commands}
 
+    # Repeaters with a LAN session run the whole batch over the web config portal;
+    # None means no session or a failure, and the batch goes over LoRa as before.
+    lan_replies = await repeater_lan.run_commands(contact, [cmd for cmd, _ in commands])
+    if lan_replies is not None:
+        for (_, field), reply in zip(commands, lan_replies, strict=True):
+            results[field] = reply
+        return results
+
     for index, (cmd, field) in enumerate(commands):
         if index > 0:
             # Yield briefly so queued operations can acquire the lock.
@@ -604,6 +612,10 @@ async def send_contact_cli_command(
 ) -> CommandResponse:
     """Send a CLI command to a server-capable contact and return the text response."""
     label = get_server_contact_label(contact)
+
+    lan_replies = await repeater_lan.run_commands(contact, [command])
+    if lan_replies is not None:
+        return CommandResponse(command=command, response=lan_replies[0], via="lan")
 
     async with radio_manager.radio_operation(
         operation_name,

@@ -42,6 +42,7 @@ app/
 │   ├── contact_reconciliation.py # Prefix-claim, sender-key backfill, name-history wiring
 │   ├── flood_scope.py           # Firmware-version-aware flood-scope set/clear command seam
 │   ├── server_passwords.py      # Saved repeater/room passwords, encrypted with a key derived from the radio's private key
+│   ├── repeater_lan.py          # Repeater CLI over the LAN via the firmware web config portal (opt-in per repeater; LoRa fallback)
 │   ├── repeater_filter.py       # Read-only `filter` CLI command sets + reply parsing for the repeater Packet Filter pane (DMC firmware)
 │   ├── radio_lifecycle.py       # Post-connect setup and reconnect/setup helpers
 │   ├── radio_commands.py        # Radio config/private-key command workflows
@@ -209,6 +210,10 @@ Both traffic buckets come from one 24h raw-packet scan (`_packet_shape_24h`) sha
 - `0` means disabled.
 - Last send time tracked in `app_settings.last_advert_time`.
 
+### Repeater CLI over the LAN
+
+`services/repeater_lan.py`. With a session open for a repeater, `batch_cli_fetch` and `send_contact_cli_command` send the commands as one `POST /api/cli` to the repeater's web config portal (chunks of 24, results polled from `/api/cli/result`) instead of one LoRa round trip each. `None` from `run_commands` means LoRa: no session, a command the portal refuses (`clock sync`, `get acl`, `log`, `start ota`, start/stop webconfig), or a failure, which also drops the session (and stops a portal RemoteTerm started). The portal allows one login at a time, so a 401 triggers one re-login; 409 (another batch running) is retried three times. Plain HTTP: only private addresses, and the password is only sent after `/api/status` matched the repeater's key. Binary requests (status, neighbors, ACL, LPP) always use LoRa.
+
 ### Fanout bus
 
 - All external integrations (MQTT, bots, webhooks, Apprise, Pushbullet, Pushover, SQS) are managed through the fanout bus (`app/fanout/`).
@@ -282,6 +287,10 @@ In session mode the middleware lets through the page shell (everything outside `
 - `POST /contacts/{public_key}/repeater/login` — one attempt on the effective route, then one flood retry on timeout. Body: `password`, `use_saved_password` (use the saved password when `password` is empty; 409 if none or undecryptable), `remember_password` (typed password: true saves it after a confirmed login, false forgets the saved one, null leaves it). Response adds `password_saved` / `password_note`.
 - `GET /contacts/{public_key}/server-password` — `{saved, usable, detail}` for a repeater/room server; never the password
 - `DELETE /contacts/{public_key}/server-password` — forget the saved password
+- `GET /contacts/{public_key}/repeater/lan` — LAN access switch + session (`enabled`, `connected`, `ip`, `medium`, `started_by_us`, `detail`)
+- `PUT /contacts/{public_key}/repeater/lan` — `{enabled}`; off (the default) also closes the session
+- `POST /contacts/{public_key}/repeater/lan/connect` — over LoRa `get link.status` + `start webconfig`, then `GET http://<ip>/api/status` must show this repeater's `node_id` before `POST /api/login` with the admin password (the last confirmed login's, in memory, or the saved one). Failure is `connected: false` + `detail`, not an HTTP error; 409 while switched off
+- `POST /contacts/{public_key}/repeater/lan/disconnect` — portal logout; `stop webconfig` over LoRa only if RemoteTerm started it. Sessions also close after 20 min unused
 - `POST /contacts/{public_key}/repeater/status`
 - `POST /contacts/{public_key}/repeater/lpp-telemetry`
 - `POST /contacts/{public_key}/repeater/neighbors`
@@ -404,6 +413,7 @@ Main tables:
 - `fanout_configs` (MQTT, bot, webhook, Apprise, Pushbullet, Pushover, SQS integration configs)
 - `push_subscriptions` (Web Push browser subscriptions with delivery metadata; UNIQUE on endpoint)
 - `auth_sessions` (migration 082: session-login sessions; `token_hash` = SHA-256 of the cookie value, never the cookie itself; `id` is a short public id for listing/revoking; expired rows are purged on each login)
+- `repeater_lan_settings` (migration 083: per-repeater LAN switch, default off, deleted with the contact)
 - `server_passwords` (migration 081: saved repeater/room passwords, one row per contact, deleted with the contact. `ciphertext` is a PyNaCl SecretBox under BLAKE2b(contact key, key = radio private key, person `remoteterm-pw-v1`), so the database alone reveals nothing; `radio_public_key` only explains why a password saved under another radio identity no longer decrypts. Logins can't use a hash because the real password must be sent to the server. Passwords never go back to the frontend.)
 - `app_settings` (includes `vapid_private_key` and `vapid_public_key` for Web Push VAPID signing)
 
@@ -503,6 +513,7 @@ tests/
 ├── test_radio_runtime_service.py # radio_runtime seam behavior and helpers
 ├── test_radio_sync.py          # Polling, sync, advertisement
 ├── test_real_crypto.py         # Real cryptographic operations
+├── test_repeater_lan.py        # LAN access via web config: parsing, connect/disconnect, fallback, fake portal
 ├── test_repeater_routes.py     # Repeater command/telemetry/trace + granular pane endpoints
 ├── test_repository.py          # Data access layer
 ├── test_room_routes.py         # Room-server login/status/telemetry/ACL endpoints

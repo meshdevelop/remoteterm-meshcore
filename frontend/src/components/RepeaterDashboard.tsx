@@ -9,6 +9,7 @@ import { RepeaterLogin } from './RepeaterLogin';
 import { ServerLoginStatusBanner } from './ServerLoginStatusBanner';
 import { useRememberedServerPassword } from '../hooks/useRememberedServerPassword';
 import { useRepeaterDashboard } from '../hooks/useRepeaterDashboard';
+import { useRepeaterLan } from '../hooks/useRepeaterLan';
 import { handleKeyboardActivate } from '../utils/a11y';
 import { isValidLocation } from '../utils/pathUtils';
 import { ContactStatusInfo } from './ContactStatusInfo';
@@ -25,6 +26,7 @@ import { OwnerInfoPane } from './repeater/RepeaterOwnerInfoPane';
 import { RegionsPane } from './repeater/RepeaterRegionsPane';
 import { ActionsPane } from './repeater/RepeaterActionsPane';
 import { ConsolePane } from './repeater/RepeaterConsolePane';
+import { RepeaterLanBar } from './repeater/RepeaterLanBar';
 import { TelemetryHistoryPane } from './repeater/RepeaterTelemetryHistoryPane';
 import { ContactPathDiscoveryModal } from './ContactPathDiscoveryModal';
 
@@ -116,6 +118,7 @@ export function RepeaterDashboard({
     clearTypedPassword,
     forgetSavedPassword,
   } = useRememberedServerPassword('repeater', conversation.id);
+  const lan = useRepeaterLan(conversation.id, loggedIn);
 
   // Telemetry history: preload from stored data, refresh from live status
   const [telemetryHistory, setTelemetryHistory] = useState<TelemetryHistoryEntry[]>([]);
@@ -187,6 +190,16 @@ export function RepeaterDashboard({
 
   // Loading all panes indicator
   const anyLoading = Object.values(paneStates).some((s) => s.loading);
+
+  // After panes or console commands ran, re-read the LAN state: a dropped session
+  // falls back to LoRa on the server, and the bar should say so.
+  const lanBusy = anyLoading || consoleLoading;
+  const lanWasBusyRef = useRef(false);
+  const refreshLan = lan.refresh;
+  useEffect(() => {
+    if (lanWasBusyRef.current && !lanBusy && lan.status?.connected) refreshLan();
+    lanWasBusyRef.current = lanBusy;
+  }, [lanBusy, lan.status?.connected, refreshLan]);
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
@@ -366,6 +379,7 @@ export function RepeaterDashboard({
               onReenterPassword={handleReenterPassword}
               blankRetryLabel="Retry Existing-Access Login"
             />
+            <RepeaterLanBar lan={lan} />
             {/* Top row: Telemetry + Radio Settings | Node Info + Neighbors */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-stretch">
               <div className="flex flex-col gap-4">

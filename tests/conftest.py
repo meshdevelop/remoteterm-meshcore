@@ -51,6 +51,7 @@ async def test_db():
         messages,
         push_subscriptions,
         raw_packets,
+        repeater_lan_settings,
         server_passwords,
         settings,
         telemetry_history,
@@ -62,6 +63,7 @@ async def test_db():
 
     submodules = [
         contacts,
+        repeater_lan_settings,
         channels,
         messages,
         raw_packets,
