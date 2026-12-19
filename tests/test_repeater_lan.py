@@ -33,12 +33,15 @@ class FakePortal:
         self.down = False
         self.logged_out = False
         self.replies: dict[str, str] = {}
+        self.running = False  # web config off until `start webconfig`
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if self.down:
             raise httpx.ConnectError("down", request=request)
         path = request.url.path
         authed = request.headers.get("cookie") == f"wcs={self.token}" and self.token
+        if not self.running:
+            raise httpx.ConnectError("connection refused", request=request)
         if path == "/api/status":
             return httpx.Response(200, json={"mode": "lan", "node_id": self.node_id})
         if path == "/api/login":
@@ -97,6 +100,7 @@ def _reset():
 @pytest.fixture
 def portal():
     fake = FakePortal()
+    _PORTALS.append(fake)
 
     def client():
         return httpx.AsyncClient(transport=httpx.MockTransport(fake.handler), trust_env=False)
@@ -107,17 +111,29 @@ def portal():
         patch.object(repeater_lan, "RESULT_POLL_S", 0),
     ):
         yield fake
+    _PORTALS.remove(fake)
+
+
+_PORTALS: list[FakePortal] = []
 
 
 def _lora(replies: dict[str, str | None]):
-    """batch_cli_fetch stand-in for the LoRa steps; records the commands."""
+    """batch_cli_fetch stand-in for the LoRa steps; records the commands.
+
+    `start webconfig` / `stop webconfig` switch the current fake portal on and off.
+    """
     sent: list[str] = []
 
     async def fake(contact, op, commands):
         out = {}
         for cmd, field in commands:
             sent.append(cmd)
-            out[field] = replies.get(cmd)
+            reply = replies.get(cmd)
+            out[field] = reply
+            if _PORTALS and cmd == "start webconfig" and reply and "started" in reply:
+                _PORTALS[-1].running = True
+            if _PORTALS and cmd == "stop webconfig":
+                _PORTALS[-1].running = False
         return out
 
     return fake, sent
@@ -234,14 +250,14 @@ class TestConnect:
 
     @pytest.mark.asyncio
     async def test_already_running_is_left_running(self, portal):
+        portal.running = True
         repeater_lan.remember_password(KEY, PASSWORD)
-        fake, sent = _lora(
-            {"get link.status": LINK_OK, "start webconfig": "Err: webconfig already running"}
-        )
+        fake, sent = _lora({"get link.status": LINK_OK})
         with patch("app.routers.server_control.batch_cli_fetch", fake):
             session = await repeater_lan.connect(_contact())
             assert session.started_by_us is False
             await repeater_lan.disconnect(_contact())
+        assert sent == ["get link.status"]  # no start: it answered already
         assert portal.logged_out
         assert "stop webconfig" not in sent
         assert repeater_lan.get_session(KEY) is None
@@ -258,10 +274,9 @@ class TestConnect:
 
 class TestRunCommands:
     async def _connected(self, portal):
+        portal.running = True
         repeater_lan.remember_password(KEY, PASSWORD)
-        fake, _ = _lora(
-            {"get link.status": LINK_OK, "start webconfig": "Err: webconfig already running"}
-        )
+        fake, _ = _lora({"get link.status": LINK_OK})
         with patch("app.routers.server_control.batch_cli_fetch", fake):
             await repeater_lan.connect(_contact())
 
@@ -448,3 +463,67 @@ class TestPortalFreeingCommands:
         await TestRunCommands()._connected(portal)
         await repeater_lan.release_for_command(_contact(), "get radio")
         assert repeater_lan.get_session(KEY) is not None
+
+
+class TestStartFlow:
+    @pytest.mark.asyncio
+    async def test_running_portal_of_other_node_is_refused(self, portal):
+        portal.running = True
+        portal.node_id = "cd" * 8
+        repeater_lan.remember_password(KEY, PASSWORD)
+        fake, sent = _lora({"get link.status": LINK_OK})
+        with patch("app.routers.server_control.batch_cli_fetch", fake):
+            with pytest.raises(repeater_lan.LanError, match="different node"):
+                await repeater_lan.connect(_contact())
+        assert sent == ["get link.status"] and portal.token is None
+
+    @pytest.mark.asyncio
+    async def test_still_stopping_is_retried_once(self, portal):
+        repeater_lan.remember_password(KEY, PASSWORD)
+        replies = iter(["Err: webconfig still stopping, retry shortly", STARTED])
+        sent: list[str] = []
+
+        async def fake(contact, op, commands):
+            out = {}
+            for cmd, field in commands:
+                sent.append(cmd)
+                if cmd == "get link.status":
+                    out[field] = LINK_OK
+                elif cmd == "start webconfig":
+                    out[field] = next(replies)
+                    if out[field] == STARTED:
+                        portal.running = True
+                else:
+                    out[field] = None
+            return out
+
+        with (
+            patch("app.routers.server_control.batch_cli_fetch", fake),
+            patch.object(repeater_lan, "STOPPING_RETRY_DELAY_S", 0),
+        ):
+            session = await repeater_lan.connect(_contact())
+        assert sent == ["get link.status", "start webconfig", "start webconfig"]
+        assert session.started_by_us is True
+
+    @pytest.mark.asyncio
+    async def test_still_stopping_twice_gives_up(self, portal):
+        repeater_lan.remember_password(KEY, PASSWORD)
+        fake, sent = _lora(
+            {
+                "get link.status": LINK_OK,
+                "start webconfig": "Err: webconfig still stopping, retry shortly",
+            }
+        )
+        with (
+            patch("app.routers.server_control.batch_cli_fetch", fake),
+            patch.object(repeater_lan, "STOPPING_RETRY_DELAY_S", 0),
+        ):
+            with pytest.raises(repeater_lan.LanError, match="still stopping"):
+                await repeater_lan.connect(_contact())
+        assert sent.count("start webconfig") == 2
+
+    def test_parse_stopping(self):
+        assert repeater_lan.parse_start_reply("Err: webconfig still stopping, retry shortly") == (
+            "stopping",
+            None,
+        )

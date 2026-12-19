@@ -336,8 +336,10 @@ Repeaters with Wi-Fi or Ethernet firmware (the MQTT observer builds) serve a web
 The repeater dashboard has a switch **Use LAN when the repeater has it**, off by default and remembered per repeater:
 a repeater can report a network link that RemoteTerm cannot reach.
 
-When it is on, RemoteTerm after each login asks the repeater over LoRa for `get link.status`, sends `start webconfig`,
-checks that `http://<ip>/api/status` answers with this repeater's node id, and only then logs in with the admin password
+When it is on, RemoteTerm after each login asks the repeater over LoRa for `get link.status`, looks whether the portal
+already answers on that address (then it leaves it running afterwards), otherwise sends `start webconfig` (once more
+after 3 s if a stop is still finishing), checks that `http://<ip>/api/status` answers with this repeater's node id in
+LAN mode, and only then logs in with the admin password
 (the one of the last confirmed login, kept in memory, or the saved password). After that the CLI-based panes (Radio
 Settings, Advert Intervals, Node Info, Owner Info, Regions, Packet Filter) and the console run over HTTP: about a second
 per pane, no airtime. Telemetry also comes over the LAN, from the `stats-core`, `stats-radio` and `stats-packets`

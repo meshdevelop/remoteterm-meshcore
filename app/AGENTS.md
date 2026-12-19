@@ -289,7 +289,7 @@ In session mode the middleware lets through the page shell (everything outside `
 - `DELETE /contacts/{public_key}/server-password` — forget the saved password
 - `GET /contacts/{public_key}/repeater/lan` — LAN access switch + session (`enabled`, `connected`, `ip`, `medium`, `started_by_us`, `detail`)
 - `PUT /contacts/{public_key}/repeater/lan` — `{enabled}`; off (the default) also closes the session
-- `POST /contacts/{public_key}/repeater/lan/connect` — over LoRa `get link.status` + `start webconfig`, then `GET http://<ip>/api/status` must show this repeater's `node_id` before `POST /api/login` with the admin password (the last confirmed login's, in memory, or the saved one). Failure is `connected: false` + `detail`, not an HTTP error; 409 while switched off
+- `POST /contacts/{public_key}/repeater/lan/connect` — over LoRa `get link.status`; if the portal does not already answer on that IP, `start webconfig` over LoRa (retried once after 3 s on `still stopping`); then `GET http://<ip>/api/status` must show this repeater's `node_id` before `POST /api/login` with the admin password (the last confirmed login's, in memory, or the saved one). Failure is `connected: false` + `detail`, not an HTTP error; 409 while switched off
 - `POST /contacts/{public_key}/repeater/lan/disconnect` — portal logout; `stop webconfig` over LoRa only if RemoteTerm started it. Sessions also close after 20 min unused
 - `POST /contacts/{public_key}/repeater/status` — with a LAN session from `stats-core` / `stats-radio` / `stats-packets` (`parse_lan_status`; `flood_dups`/`direct_dups` None, no LPP sensors); otherwise, or on any parse failure, the binary request over LoRa. Recorded and sent to fanout the same way
 - `POST /contacts/{public_key}/repeater/lpp-telemetry`

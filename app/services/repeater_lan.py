@@ -6,8 +6,9 @@ CLI endpoint. When the user switched this on for a repeater (off by default: a
 remote repeater can report a link RemoteTerm cannot reach), RemoteTerm:
 
 1. asks the repeater over LoRa for ``get link.status`` (``wifi: connected, IP: …``),
-2. sends ``start webconfig`` over LoRa (``already running`` is fine too),
-3. checks ``GET http://<ip>/api/status`` answers with this repeater's ``node_id``
+2. asks ``GET http://<ip>/api/status`` whether the portal already runs; only if not,
+   sends ``start webconfig`` over LoRa (``still stopping`` is retried once),
+3. checks that ``/api/status`` answers with this repeater's ``node_id`` in LAN mode
    before it sends any password there,
 4. logs in with the admin password (``POST /api/login``, cookie ``wcs``),
 5. then runs CLI batches with ``POST /api/cli`` + polling ``/api/cli/result``.
@@ -49,6 +50,7 @@ REAPER_INTERVAL_S = 60.0
 HTTP_TIMEOUT_S = 5.0
 STATUS_ATTEMPTS = 4  # the portal needs a moment to bind after `start webconfig`
 STATUS_RETRY_DELAY_S = 1.0
+STOPPING_RETRY_DELAY_S = 3.0  # `Err: webconfig still stopping, retry shortly`
 RESULT_POLL_S = 0.15
 MAX_BATCH = 24  # firmware WebConfigBatch::kMaxBatch
 BUSY_RETRIES = 3
@@ -114,9 +116,9 @@ def parse_link_status(reply: str | None) -> tuple[str | None, str] | None:
 def parse_start_reply(reply: str | None) -> tuple[str, str | None]:
     """Classify a ``start webconfig`` reply.
 
-    ``("started", ip)``, ``("running", None)`` (already running), ``("setup", None)``
-    (first-run setup mode: the login is a one-time code, not the admin password) or
-    ``("error", message)``.
+    ``("started", ip)``, ``("running", None)`` (already running), ``("stopping", None)``
+    (a stop is still finishing), ``("setup", None)`` (first-run setup mode: the login
+    is a one-time code, not the admin password) or ``("error", message)``.
     """
     if not reply:
         return "error", "no reply to start webconfig"
@@ -124,6 +126,8 @@ def parse_start_reply(reply: str | None) -> tuple[str, str | None]:
     lower = text.lower()
     if "already running" in lower:
         return "running", None
+    if "still stopping" in lower:
+        return "stopping", None
     match = _STARTED_RE.search(text)
     if match:
         return "started", match.group("ip")
@@ -252,10 +256,12 @@ def _cookie(token: str) -> dict[str, str]:
     return {"Cookie": f"wcs={token}"}
 
 
-async def _check_portal(client: httpx.AsyncClient, ip: str, public_key: str) -> None:
+async def _check_portal(
+    client: httpx.AsyncClient, ip: str, public_key: str, attempts: int = STATUS_ATTEMPTS
+) -> None:
     """Wait for the portal and make sure it is this repeater before any password goes there."""
     last_error = "no answer"
-    for attempt in range(STATUS_ATTEMPTS):
+    for attempt in range(attempts):
         if attempt:
             await asyncio.sleep(STATUS_RETRY_DELAY_S)
         try:
@@ -274,6 +280,21 @@ async def _check_portal(client: httpx.AsyncClient, ip: str, public_key: str) -> 
             raise LanError(f"web config on {ip} is in {data.get('mode')} mode, not LAN mode")
         return
     raise LanError(f"web config on {ip} not reachable ({last_error})")
+
+
+async def _portal_running(ip: str, public_key: str) -> bool:
+    """One quick look whether this repeater's portal already serves on ``ip`` in LAN mode.
+
+    A different node or a non-LAN mode still raises LanError: no password goes there.
+    """
+    async with _client() as client:
+        try:
+            await _check_portal(client, ip, public_key, attempts=1)
+        except LanError as exc:
+            if "not reachable" in str(exc):
+                return False
+            raise
+    return True
 
 
 async def _login(client: httpx.AsyncClient, ip: str, password: str) -> str:
@@ -403,6 +424,7 @@ async def connect(contact: Contact) -> LanSession:
             session = await _connect(contact, key, server_passwords)
         except LanError as exc:
             _details[key] = str(exc)
+            logger.warning("LAN connect to repeater %s failed: %s", key[:12], exc)
             raise
         _details.pop(key, None)
         _sessions[key] = session
@@ -435,18 +457,19 @@ async def _connect(contact: Contact, key: str, server_passwords: Any) -> LanSess
     if not is_lan_address(ip):
         raise LanError(f"{ip} is not a private LAN address")
 
-    start_reply = (
-        await batch_cli_fetch(contact, "repeater_lan_start", [("start webconfig", "start")])
-    )["start"]
-    kind, value = parse_start_reply(start_reply)
-    if kind == "error":
-        raise LanError(f"start webconfig failed: {value}")
-    if kind == "setup":
-        await _stop_over_lora(contact)
-        raise LanError("web config is in first-run setup; finish that in a browser first")
-    started_by_us = kind == "started"
-    if kind == "started" and value and is_lan_address(value):
-        ip = value
+    started_by_us = False
+    if await _portal_running(ip, key):
+        logger.info("Web config already running on repeater %s at %s", key[:12], ip)
+    else:
+        kind, value = await _start_portal(contact, batch_cli_fetch)
+        if kind == "error":
+            raise LanError(f"start webconfig failed: {value}")
+        if kind == "setup":
+            await _stop_over_lora(contact)
+            raise LanError("web config is in first-run setup; finish that in a browser first")
+        started_by_us = kind == "started"
+        if kind == "started" and value and is_lan_address(value):
+            ip = value
 
     try:
         async with _client() as client:
@@ -486,6 +509,20 @@ async def release_for_command(contact: Contact, command: str) -> None:
     _details[contact.public_key.lower()] = (
         f"closed for `{command.strip()}`; LoRa only until you connect again"
     )
+
+
+async def _start_portal(contact: Contact, batch_cli_fetch: Any) -> tuple[str, str | None]:
+    """``start webconfig`` over LoRa; once more after a few seconds if a stop is finishing."""
+    for attempt in range(2):
+        if attempt:
+            await asyncio.sleep(STOPPING_RETRY_DELAY_S)
+        reply = (
+            await batch_cli_fetch(contact, "repeater_lan_start", [("start webconfig", "start")])
+        )["start"]
+        kind, value = parse_start_reply(reply)
+        if kind != "stopping":
+            return kind, value
+    return "error", "web config is still stopping; try Connect again shortly"
 
 
 async def disconnect(contact: Contact, *, stop_portal: bool = True) -> None:
