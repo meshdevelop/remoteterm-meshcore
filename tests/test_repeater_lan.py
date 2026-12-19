@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from app.models import Contact
+from app.models import CommandResponse, Contact
 from app.repository.repeater_lan_settings import RepeaterLanSettingsRepository
 from app.services import repeater_lan
 
@@ -109,6 +109,8 @@ def portal():
         patch.object(repeater_lan, "_client", client),
         patch.object(repeater_lan, "STATUS_RETRY_DELAY_S", 0),
         patch.object(repeater_lan, "RESULT_POLL_S", 0),
+        patch.object(repeater_lan, "PORTAL_GONE_TIMEOUT_S", 0.2),
+        patch.object(repeater_lan, "PORTAL_RELEASE_GRACE_S", 0),
     ):
         yield fake
     _PORTALS.remove(fake)
@@ -527,3 +529,83 @@ class TestStartFlow:
             "stopping",
             None,
         )
+
+
+class TestStartOta:
+    @pytest.mark.asyncio
+    async def test_stops_portal_it_did_not_start(self, portal):
+        """Webconfig was running before RemoteTerm connected: start ota still stops it."""
+        from app.routers.server_control import send_contact_cli_command
+
+        portal.running = True
+        repeater_lan.remember_password(KEY, PASSWORD)
+        fake, sent = _lora(
+            {"get link.status": LINK_OK, "stop webconfig": "OK - webconfig stopping"}
+        )
+        lora_reply = AsyncMock(
+            return_value=CommandResponse(
+                command="start ota", response="Started: http://192.168.18.58/update"
+            )
+        )
+        with (
+            patch("app.routers.server_control.batch_cli_fetch", fake),
+            patch("app.routers.server_control._send_contact_cli_command_lora", lora_reply),
+        ):
+            session = await repeater_lan.connect(_contact())
+            assert session.started_by_us is False
+            result = await send_contact_cli_command(_contact(), "start ota", operation_name="t")
+        assert sent == ["get link.status", "stop webconfig"]
+        assert result.response.startswith("(RemoteTerm: LAN session closed; web config stopped)")
+        assert result.response.endswith("Started: http://192.168.18.58/update")
+        lora_reply.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_lost_stop_does_not_send_start_ota(self, portal):
+        from app.routers.server_control import send_contact_cli_command
+
+        portal.running = True
+        repeater_lan.remember_password(KEY, PASSWORD)
+        sent: list[str] = []
+
+        async def lossy(contact, op, commands):
+            out = {}
+            for cmd, field in commands:
+                sent.append(cmd)
+                out[field] = LINK_OK if cmd == "get link.status" else None  # stop is lost
+            return out
+
+        lora_reply = AsyncMock()
+        with (
+            patch("app.routers.server_control.batch_cli_fetch", lossy),
+            patch("app.routers.server_control._send_contact_cli_command_lora", lora_reply),
+        ):
+            await repeater_lan.connect(_contact())
+            result = await send_contact_cli_command(_contact(), "start ota", operation_name="t")
+        lora_reply.assert_not_awaited()
+        assert "got no reply over LoRa" in result.response
+        assert "`start ota` not sent" in result.response
+        assert repeater_lan.get_session(KEY) is None  # dashboard on LoRa now
+
+    @pytest.mark.asyncio
+    async def test_portal_still_answering_after_stop_reply(self, portal):
+        from app.routers.server_control import send_contact_cli_command
+
+        portal.running = True
+        repeater_lan.remember_password(KEY, PASSWORD)
+
+        async def stubborn(contact, op, commands):
+            # Replies OK but the fake portal keeps running.
+            return {
+                field: (LINK_OK if cmd == "get link.status" else "OK - webconfig stopping")
+                for cmd, field in commands
+            }
+
+        lora_reply = AsyncMock()
+        with (
+            patch("app.routers.server_control.batch_cli_fetch", stubborn),
+            patch("app.routers.server_control._send_contact_cli_command_lora", lora_reply),
+        ):
+            await repeater_lan.connect(_contact())
+            result = await send_contact_cli_command(_contact(), "start ota", operation_name="t")
+        lora_reply.assert_not_awaited()
+        assert "still answers on 192.168.18.58" in result.response

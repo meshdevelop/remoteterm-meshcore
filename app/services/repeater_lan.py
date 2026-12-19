@@ -50,7 +50,9 @@ REAPER_INTERVAL_S = 60.0
 HTTP_TIMEOUT_S = 5.0
 STATUS_ATTEMPTS = 4  # the portal needs a moment to bind after `start webconfig`
 STATUS_RETRY_DELAY_S = 1.0
-STOPPING_RETRY_DELAY_S = 3.0  # `Err: webconfig still stopping, retry shortly`
+STOPPING_RETRY_DELAY_S = 3.0
+PORTAL_GONE_TIMEOUT_S = 5.0  # wait for the portal to stop before `start ota`
+PORTAL_RELEASE_GRACE_S = 0.5  # `Err: webconfig still stopping, retry shortly`
 RESULT_POLL_S = 0.15
 MAX_BATCH = 24  # firmware WebConfigBatch::kMaxBatch
 BUSY_RETRIES = 3
@@ -495,20 +497,62 @@ def frees_portal(command: str) -> bool:
     return cmd.startswith(("start ota", "stop webconfig"))
 
 
-async def release_for_command(contact: Contact, command: str) -> None:
+async def release_for_command(contact: Contact, command: str) -> tuple[bool, str | None]:
     """Close the LAN session before a console command that frees the portal.
 
-    ``start ota`` needs port 80, which the portal holds: the session is closed (and
-    the portal stopped if RemoteTerm started it) so the command can work. For
-    ``stop webconfig`` the command itself stops it. Either way the dashboard stays
-    on LoRa until the user connects again.
+    Returns ``(send_the_command, note_for_the_console)``.
+
+    ``start ota`` needs port 80, which the portal holds. The user asked for it, so the
+    portal is stopped even when RemoteTerm did not start it, and the command is only
+    sent once the portal no longer answers (the LoRa stop can get lost, and teardown
+    takes a moment). ``stop webconfig`` stops it itself; only the session is closed.
+    Either way the dashboard stays on LoRa until the user connects again.
     """
-    if not frees_portal(command) or get_session(contact.public_key) is None:
-        return
-    await disconnect(contact, stop_portal=not command.strip().startswith("stop webconfig"))
-    _details[contact.public_key.lower()] = (
-        f"closed for `{command.strip()}`; LoRa only until you connect again"
+    session = get_session(contact.public_key)
+    if not frees_portal(command) or session is None:
+        return True, None
+    key = contact.public_key.lower()
+    cmd = command.strip()
+    await disconnect(contact, stop_portal=False)
+    _details[key] = f"closed for `{cmd}`; LoRa only until you connect again"
+    if cmd.startswith("stop webconfig"):
+        return True, "LAN session closed"
+
+    from app.routers.server_control import batch_cli_fetch
+
+    stop_reply = (
+        await batch_cli_fetch(contact, "repeater_lan_stop", [("stop webconfig", "stop")])
+    )["stop"]
+    if await _wait_portal_gone(session.ip):
+        return True, "LAN session closed; web config stopped"
+    if stop_reply is None:
+        return False, (
+            "LAN session closed, but `stop webconfig` got no reply over LoRa and web config "
+            f"still answers on {session.ip}; `{cmd}` not sent. Try again."
+        )
+    return False, (
+        f"LAN session closed and `stop webconfig` answered `{stop_reply}`, but web config "
+        f"still answers on {session.ip} after {PORTAL_GONE_TIMEOUT_S:.0f} s; `{cmd}` not sent."
     )
+
+
+async def _wait_portal_gone(ip: str) -> bool:
+    """True once the portal stops answering (refused, timeout or 503), within a few seconds."""
+    deadline = time.monotonic() + PORTAL_GONE_TIMEOUT_S
+    async with _client() as client:
+        while True:
+            try:
+                response = await client.get(f"http://{ip}/api/status", timeout=1.0)
+                gone = response.status_code == 503
+            except httpx.HTTPError:
+                gone = True
+            if gone:
+                # Port 80 is released when teardown finishes, just after the server stops.
+                await asyncio.sleep(PORTAL_RELEASE_GRACE_S)
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            await asyncio.sleep(0.5)
 
 
 async def _start_portal(contact: Contact, batch_cli_fetch: Any) -> tuple[str, str | None]:

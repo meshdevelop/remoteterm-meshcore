@@ -350,8 +350,10 @@ without a usable CLI equivalent (a CLI reply is at most 160 characters) and stay
 
 The session is closed on logout, on leaving the dashboard or closing the page, and after 20 minutes without use.
 `stop webconfig` is sent only when RemoteTerm started the portal. Typing `start ota` in the console (it needs port 80,
-which the portal holds) first closes the session and stops the portal if RemoteTerm started it; typing `stop webconfig`
-closes the session too. The dashboard then stays on LoRa until **Connect** is clicked. Notes: the portal has one login at a time, so a
+which the portal holds) closes the session, sends `stop webconfig` over LoRa (also when the portal was already running:
+you asked for OTA) and waits up to 5 s until the portal no longer answers; only then `start ota` goes out. If the stop
+got lost or the portal keeps answering, the console says so and `start ota` is not sent. Typing `stop webconfig` closes
+the session too. The dashboard then stays on LoRa until **Connect** is clicked. Notes: the portal has one login at a time, so a
 browser on the portal page gets logged out (RemoteTerm logs in again when it is the one thrown out); the traffic is
 plain HTTP, so only private addresses are used. **Migration.** `_083`.
 

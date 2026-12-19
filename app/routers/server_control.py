@@ -610,13 +610,31 @@ async def send_contact_cli_command(
     *,
     operation_name: str,
 ) -> CommandResponse:
-    """Send a CLI command to a server-capable contact and return the text response."""
-    label = get_server_contact_label(contact)
+    """Send a CLI command to a server-capable contact and return the text response.
 
-    await repeater_lan.release_for_command(contact, command)
+    Over the LAN when a session is open, else over LoRa. Commands that free the web
+    config portal close the session first; what that did is noted above the reply.
+    """
+    proceed, note = await repeater_lan.release_for_command(contact, command)
+    if not proceed:
+        return CommandResponse(command=command, response=f"(RemoteTerm: {note})")
     lan_replies = await repeater_lan.run_commands(contact, [command])
     if lan_replies is not None:
         return CommandResponse(command=command, response=lan_replies[0], via="lan")
+
+    result = await _send_contact_cli_command_lora(contact, command, operation_name=operation_name)
+    if note:
+        result.response = f"(RemoteTerm: {note})\n{result.response}"
+    return result
+
+
+async def _send_contact_cli_command_lora(
+    contact: Contact,
+    command: str,
+    *,
+    operation_name: str,
+) -> CommandResponse:
+    label = get_server_contact_label(contact)
 
     async with radio_manager.radio_operation(
         operation_name,
