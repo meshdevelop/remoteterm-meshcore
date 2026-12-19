@@ -132,12 +132,29 @@ def clear_recent_log_lines() -> None:
     _recent_log_handler.clear()
 
 
+class _DropDeliberateHints(logging.Filter):
+    """Drop library hints about calls RemoteTerm makes on purpose.
+
+    ``send_login`` warns "please consider using send_login_sync" on every call.
+    RemoteTerm needs the plain call: it waits for LOGIN_SUCCESS *and* LOGIN_FAILED
+    itself (``send_login_sync`` only waits for success, so a wrong password would
+    look like a timeout) and retries an unanswered login once as flood. See
+    ``prepare_authenticated_contact_connection``.
+    """
+
+    _DROPPED = frozenset({"*** please consider using send_login_sync instead of send_login"})
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.getMessage() not in self._DROPPED
+
+
 class _RepeatSquelch(logging.Filter):
     """Suppress rapid-fire identical messages and emit a summary instead.
 
     Attached to the ``meshcore`` library logger to catch its repeated
     "Serial Connection started" lines that flood the log when another
-    process holds the serial port.
+    process holds the serial port. Only those get the serial-port hint;
+    any other repeated message just says how often it repeated.
     """
 
     def __init__(self, threshold: int = 3) -> None:
@@ -153,6 +170,8 @@ class _RepeatSquelch(logging.Filter):
             if self._repeat_count == self._threshold:
                 record.msg = (
                     "%s (repeated %d times — possible serial port contention from another process)"
+                    if "Connection started" in msg
+                    else "%s (repeated %d times)"
                 )
                 record.args = (msg, self._repeat_count)
                 record.levelno = logging.WARNING
@@ -232,4 +251,7 @@ def setup_logging() -> None:
 
     # Squelch repeated messages from the meshcore library (e.g. rapid-fire
     # "Serial Connection started" when the port is contended).
-    logging.getLogger("meshcore").addFilter(_RepeatSquelch())
+    meshcore_logger = logging.getLogger("meshcore")
+    # Hints first, so a dropped hint never counts as a repeat.
+    meshcore_logger.addFilter(_DropDeliberateHints())
+    meshcore_logger.addFilter(_RepeatSquelch())

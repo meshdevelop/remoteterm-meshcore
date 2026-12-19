@@ -127,3 +127,37 @@ class TestExperimentalAliases:
         monkeypatch.setenv("__CLOWNTOWN_DO_CLOCK_WRAPAROUND", "true")
         s = Settings(serial_port="", tcp_host="", ble_address="")
         assert s.clowntown_do_clock_wraparound is True
+
+
+class TestMeshcoreLogFilters:
+    @staticmethod
+    def _record(msg: str):
+        import logging
+
+        return logging.LogRecord("meshcore", logging.INFO, __file__, 1, msg, None, None)
+
+    def test_login_hint_dropped_other_warnings_kept(self):
+        from app.config import _DropDeliberateHints
+
+        f = _DropDeliberateHints()
+        assert not f.filter(
+            self._record("*** please consider using send_login_sync instead of send_login")
+        )
+        assert f.filter(
+            self._record("*** please consider using req_status_sync instead of send_statusreq")
+        )
+
+    def test_serial_hint_only_for_connection_started(self):
+        from app.config import _RepeatSquelch
+
+        for msg, expect_hint in (
+            ("Serial Connection started", True),
+            ("some other repeated message", False),
+        ):
+            squelch = _RepeatSquelch()
+            records = [self._record(msg) for _ in range(4)]
+            kept = [r for r in records if squelch.filter(r)]
+            summary = kept[-1].getMessage()
+            assert "repeated 3 times" in summary
+            assert ("serial port contention" in summary) is expect_hint
+            assert len(kept) == 3  # first two, then the summary; the 4th is suppressed
