@@ -32,6 +32,7 @@ class FakePortal:
         self.expire_once = False
         self.down = False
         self.logged_out = False
+        self.replies: dict[str, str] = {}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if self.down:
@@ -62,7 +63,9 @@ class FakePortal:
                 return httpx.Response(409, json={"error": "busy"})
             body = json.loads(request.content)
             self.batches.append(body["cmds"])
-            self.pending[body["reqid"]] = [f"> reply to {c}" for c in body["cmds"]]
+            self.pending[body["reqid"]] = [
+                "> " + self.replies.get(c, f"reply to {c}") for c in body["cmds"]
+            ]
             return httpx.Response(202, json={"state": "running", "total": len(body["cmds"])})
         if path == "/api/cli/result":
             if not authed:
@@ -349,3 +352,62 @@ class TestEndpoints:
             status = await set_repeater_lan(KEY, RepeaterLanUpdate(enabled=False))
         assert status.connected is False
         assert portal.logged_out
+
+
+STATS = {
+    "stats-core": '{"battery_mv":4174,"uptime_secs":57270,"errors":0,"queue_len":0}',
+    "stats-radio": (
+        '{"noise_floor":-111,"last_rssi":-112,"last_snr":-0.25,'
+        '"tx_air_secs":553,"rx_air_secs":5348}'
+    ),
+    "stats-packets": (
+        '{"recv":17517,"sent":1765,"flood_tx":1511,"direct_tx":254,'
+        '"flood_rx":17047,"direct_rx":458,"recv_errors":3124}'
+    ),
+}
+
+
+class TestLanTelemetry:
+    def test_parse(self):
+        status = repeater_lan.parse_lan_status([STATS[c] for c in repeater_lan.LAN_STATUS_COMMANDS])
+        assert status is not None
+        assert status.battery_volts == pytest.approx(4.174)
+        assert (status.uptime_seconds, status.tx_queue_len, status.full_events) == (57270, 0, 0)
+        assert (status.noise_floor_dbm, status.last_rssi_dbm) == (-111, -112)
+        assert status.last_snr_db == pytest.approx(-0.25)
+        assert (status.airtime_seconds, status.rx_airtime_seconds) == (553, 5348)
+        assert (status.packets_received, status.packets_sent) == (17517, 1765)
+        assert (status.sent_flood, status.sent_direct) == (1511, 254)
+        assert (status.recv_flood, status.recv_direct, status.recv_errors) == (17047, 458, 3124)
+        assert status.flood_dups is None and status.direct_dups is None
+
+    def test_parse_rejects_unknown_or_partial(self):
+        good = [STATS[c] for c in repeater_lan.LAN_STATUS_COMMANDS]
+        assert repeater_lan.parse_lan_status(["Unknown command", *good[1:]]) is None
+        assert repeater_lan.parse_lan_status([good[0], '{"noise_floor":-111}', good[2]]) is None
+        assert repeater_lan.parse_lan_status(good[:2]) is None
+        assert repeater_lan.parse_lan_status(None) is None
+
+    @pytest.mark.asyncio
+    async def test_status_endpoint_uses_lan(self, test_db, portal):
+        from app.routers.repeaters import repeater_status
+        from tests.test_repeater_routes import _insert_contact
+
+        await _insert_contact(KEY, name="Repeater", contact_type=2)
+        portal.replies = dict(STATS)
+        await TestRunCommands()._connected(portal)
+        radio = AsyncMock(side_effect=AssertionError("LoRa must not be used"))
+        with (
+            patch("app.routers.repeaters.radio_manager.require_connected"),
+            patch(
+                "app.routers.repeaters._resolve_contact_or_404",
+                AsyncMock(return_value=_contact()),
+            ),
+            patch("app.routers.repeaters.radio_manager.radio_operation", radio),
+        ):
+            response = await repeater_status(KEY)
+        assert response.noise_floor_dbm == -111
+        assert response.flood_dups is None
+        assert portal.batches[-1] == list(repeater_lan.LAN_STATUS_COMMANDS)
+        # Recorded like a LoRa fetch, so history and fanout keep working.
+        assert len(response.telemetry_history) == 1

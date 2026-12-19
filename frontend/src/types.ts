@@ -680,8 +680,9 @@ export interface RepeaterStatusResponse {
   sent_direct: number;
   recv_flood: number;
   recv_direct: number;
-  flood_dups: number;
-  direct_dups: number;
+  /** null when fetched over the LAN (the stats-* CLI commands don't report them) */
+  flood_dups: number | null;
+  direct_dups: number | null;
   full_events: number;
   recv_errors: number | null;
   telemetry_history: TelemetryHistoryEntry[];

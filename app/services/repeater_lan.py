@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import logging
 import re
 import secrets
@@ -38,7 +39,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 if TYPE_CHECKING:
-    from app.models import Contact
+    from app.models import Contact, RepeaterStatusResponse
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +144,48 @@ def is_lan_address(ip: str) -> bool:
 def lora_only(command: str) -> bool:
     cmd = command.strip()
     return cmd in _LORA_ONLY_EXACT or cmd.startswith(_LORA_ONLY_PREFIXES)
+
+
+# Telemetry over the LAN. These answer only to local callers (serial, web config),
+# never over the mesh, so they exist only on this path.
+LAN_STATUS_COMMANDS = ("stats-core", "stats-radio", "stats-packets")
+
+
+def parse_lan_status(replies: list[str] | None) -> RepeaterStatusResponse | None:
+    """The Telemetry pane's numbers from the three ``stats-*`` JSON replies.
+
+    Duplicate counts are not in them and stay None. None when anything is missing
+    or not JSON (older firmware answers ``Unknown command``); the caller then uses
+    the binary status request over LoRa.
+    """
+    from app.models import RepeaterStatusResponse
+
+    if not replies or len(replies) != len(LAN_STATUS_COMMANDS):
+        return None
+    try:
+        core, radio, packets = (json.loads(reply) for reply in replies)
+        if not all(isinstance(part, dict) for part in (core, radio, packets)):
+            return None
+        return RepeaterStatusResponse(
+            battery_volts=core["battery_mv"] / 1000.0,
+            tx_queue_len=core["queue_len"],
+            uptime_seconds=core["uptime_secs"],
+            full_events=core["errors"],
+            noise_floor_dbm=radio["noise_floor"],
+            last_rssi_dbm=radio["last_rssi"],
+            last_snr_db=radio["last_snr"],
+            airtime_seconds=radio["tx_air_secs"],
+            rx_airtime_seconds=radio["rx_air_secs"],
+            packets_received=packets["recv"],
+            packets_sent=packets["sent"],
+            sent_flood=packets["flood_tx"],
+            sent_direct=packets["direct_tx"],
+            recv_flood=packets["flood_rx"],
+            recv_direct=packets["direct_rx"],
+            recv_errors=packets.get("recv_errors"),
+        )
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def _strip_prompt(reply: str) -> str:

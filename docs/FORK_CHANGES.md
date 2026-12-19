@@ -340,7 +340,10 @@ When it is on, RemoteTerm after each login asks the repeater over LoRa for `get 
 checks that `http://<ip>/api/status` answers with this repeater's node id, and only then logs in with the admin password
 (the one of the last confirmed login, kept in memory, or the saved password). After that the CLI-based panes (Radio
 Settings, Advert Intervals, Node Info, Owner Info, Regions, Packet Filter) and the console run over HTTP: about a second
-per pane, no airtime. Status, Neighbors, ACL and LPP telemetry are binary mesh requests and stay on LoRa, as do
+per pane, no airtime. Telemetry also comes over the LAN, from the `stats-core`, `stats-radio` and `stats-packets`
+commands (they only answer local callers, never the mesh); they have no duplicate counts, so Duplicates shows "—" then,
+and no LPP sensors are attached to that history snapshot. Neighbors, ACL and LPP telemetry are binary mesh requests
+without a usable CLI equivalent (a CLI reply is at most 160 characters) and stay on LoRa, as do
 `clock sync`, `get acl`, `log` and `start ota`, which the portal refuses. Any failure falls back to LoRa.
 
 The session is closed on logout, on leaving the dashboard or closing the page, and after 20 minutes without use.

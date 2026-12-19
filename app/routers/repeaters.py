@@ -189,46 +189,55 @@ async def repeater_status(public_key: str) -> RepeaterStatusResponse:
     _require_repeater(contact)
 
     lpp_raw = None
-    async with radio_manager.radio_operation(
-        "repeater_status", pause_polling=True, suspend_auto_fetch=True
-    ) as mc:
-        # Ensure contact is on radio for routing
-        await _ensure_on_radio(mc, contact)
+    # With a LAN session, the stats-core/-radio/-packets CLI commands give the same
+    # numbers (except duplicate counts) without airtime; otherwise the binary request.
+    lan_replies = await repeater_lan.run_commands(contact, list(repeater_lan.LAN_STATUS_COMMANDS))
+    response = repeater_lan.parse_lan_status(lan_replies) if lan_replies else None
+    if response is None:
+        async with radio_manager.radio_operation(
+            "repeater_status", pause_polling=True, suspend_auto_fetch=True
+        ) as mc:
+            # Ensure contact is on radio for routing
+            await _ensure_on_radio(mc, contact)
 
-        status = await mc.commands.req_status_sync(contact.public_key, timeout=10, min_timeout=5)
+            status = await mc.commands.req_status_sync(
+                contact.public_key, timeout=10, min_timeout=5
+            )
 
-        # Best-effort LPP sensor fetch while we still hold the lock
-        if status is not None:
-            try:
-                lpp_raw = await mc.commands.req_telemetry_sync(
-                    contact.public_key, timeout=10, min_timeout=5
-                )
-            except Exception as e:
-                logger.debug("LPP sensor fetch failed for %s (non-fatal): %s", public_key[:12], e)
+            # Best-effort LPP sensor fetch while we still hold the lock
+            if status is not None:
+                try:
+                    lpp_raw = await mc.commands.req_telemetry_sync(
+                        contact.public_key, timeout=10, min_timeout=5
+                    )
+                except Exception as e:
+                    logger.debug(
+                        "LPP sensor fetch failed for %s (non-fatal): %s", public_key[:12], e
+                    )
 
-    if status is None:
-        raise HTTPException(status_code=422, detail="No status response from repeater")
+        if status is None:
+            raise HTTPException(status_code=422, detail="No status response from repeater")
 
-    response = RepeaterStatusResponse(
-        battery_volts=status.get("bat", 0) / 1000.0,
-        tx_queue_len=status.get("tx_queue_len", 0),
-        noise_floor_dbm=status.get("noise_floor", 0),
-        last_rssi_dbm=status.get("last_rssi", 0),
-        last_snr_db=status.get("last_snr", 0.0),
-        packets_received=status.get("nb_recv", 0),
-        packets_sent=status.get("nb_sent", 0),
-        airtime_seconds=status.get("airtime", 0),
-        rx_airtime_seconds=status.get("rx_airtime", 0),
-        uptime_seconds=status.get("uptime", 0),
-        sent_flood=status.get("sent_flood", 0),
-        sent_direct=status.get("sent_direct", 0),
-        recv_flood=status.get("recv_flood", 0),
-        recv_direct=status.get("recv_direct", 0),
-        flood_dups=status.get("flood_dups", 0),
-        direct_dups=status.get("direct_dups", 0),
-        full_events=status.get("full_evts", 0),
-        recv_errors=status.get("recv_errors"),
-    )
+        response = RepeaterStatusResponse(
+            battery_volts=status.get("bat", 0) / 1000.0,
+            tx_queue_len=status.get("tx_queue_len", 0),
+            noise_floor_dbm=status.get("noise_floor", 0),
+            last_rssi_dbm=status.get("last_rssi", 0),
+            last_snr_db=status.get("last_snr", 0.0),
+            packets_received=status.get("nb_recv", 0),
+            packets_sent=status.get("nb_sent", 0),
+            airtime_seconds=status.get("airtime", 0),
+            rx_airtime_seconds=status.get("rx_airtime", 0),
+            uptime_seconds=status.get("uptime", 0),
+            sent_flood=status.get("sent_flood", 0),
+            sent_direct=status.get("sent_direct", 0),
+            recv_flood=status.get("recv_flood", 0),
+            recv_direct=status.get("recv_direct", 0),
+            flood_dups=status.get("flood_dups", 0),
+            direct_dups=status.get("direct_dups", 0),
+            full_events=status.get("full_evts", 0),
+            recv_errors=status.get("recv_errors"),
+        )
 
     # Record to telemetry history as a JSON blob (best-effort)
     now = int(time.time())

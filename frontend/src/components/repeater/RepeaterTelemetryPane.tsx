@@ -100,7 +100,11 @@ export function TelemetryPane({
           />
           <KvRow
             label="Duplicates"
-            value={`${data.flood_dups.toLocaleString()} flood / ${data.direct_dups.toLocaleString()} direct`}
+            value={
+              data.flood_dups == null || data.direct_dups == null
+                ? '—'
+                : `${data.flood_dups.toLocaleString()} flood / ${data.direct_dups.toLocaleString()} direct`
+            }
           />
           {data.recv_errors != null && (
             <KvRow

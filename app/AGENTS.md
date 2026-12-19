@@ -212,7 +212,7 @@ Both traffic buckets come from one 24h raw-packet scan (`_packet_shape_24h`) sha
 
 ### Repeater CLI over the LAN
 
-`services/repeater_lan.py`. With a session open for a repeater, `batch_cli_fetch` and `send_contact_cli_command` send the commands as one `POST /api/cli` to the repeater's web config portal (chunks of 24, results polled from `/api/cli/result`) instead of one LoRa round trip each. `None` from `run_commands` means LoRa: no session, a command the portal refuses (`clock sync`, `get acl`, `log`, `start ota`, start/stop webconfig), or a failure, which also drops the session (and stops a portal RemoteTerm started). The portal allows one login at a time, so a 401 triggers one re-login; 409 (another batch running) is retried three times. Plain HTTP: only private addresses, and the password is only sent after `/api/status` matched the repeater's key. Binary requests (status, neighbors, ACL, LPP) always use LoRa.
+`services/repeater_lan.py`. With a session open for a repeater, `batch_cli_fetch` and `send_contact_cli_command` send the commands as one `POST /api/cli` to the repeater's web config portal (chunks of 24, results polled from `/api/cli/result`) instead of one LoRa round trip each. `None` from `run_commands` means LoRa: no session, a command the portal refuses (`clock sync`, `get acl`, `log`, `start ota`, start/stop webconfig), or a failure, which also drops the session (and stops a portal RemoteTerm started). The portal allows one login at a time, so a 401 triggers one re-login; 409 (another batch running) is retried three times. Plain HTTP: only private addresses, and the password is only sent after `/api/status` matched the repeater's key. Binary requests (neighbors, ACL, LPP) always use LoRa; status has the `stats-*` LAN path above.
 
 ### Fanout bus
 
@@ -291,7 +291,7 @@ In session mode the middleware lets through the page shell (everything outside `
 - `PUT /contacts/{public_key}/repeater/lan` — `{enabled}`; off (the default) also closes the session
 - `POST /contacts/{public_key}/repeater/lan/connect` — over LoRa `get link.status` + `start webconfig`, then `GET http://<ip>/api/status` must show this repeater's `node_id` before `POST /api/login` with the admin password (the last confirmed login's, in memory, or the saved one). Failure is `connected: false` + `detail`, not an HTTP error; 409 while switched off
 - `POST /contacts/{public_key}/repeater/lan/disconnect` — portal logout; `stop webconfig` over LoRa only if RemoteTerm started it. Sessions also close after 20 min unused
-- `POST /contacts/{public_key}/repeater/status`
+- `POST /contacts/{public_key}/repeater/status` — with a LAN session from `stats-core` / `stats-radio` / `stats-packets` (`parse_lan_status`; `flood_dups`/`direct_dups` None, no LPP sensors); otherwise, or on any parse failure, the binary request over LoRa. Recorded and sent to fanout the same way
 - `POST /contacts/{public_key}/repeater/lpp-telemetry`
 - `POST /contacts/{public_key}/repeater/neighbors`
 - `POST /contacts/{public_key}/repeater/acl`

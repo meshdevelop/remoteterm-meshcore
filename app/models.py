@@ -720,9 +720,13 @@ class RepeaterStatusResponse(BaseModel):
     sent_direct: int = Field(description="Direct packets sent")
     recv_flood: int = Field(description="Flood packets received")
     recv_direct: int = Field(description="Direct packets received")
-    flood_dups: int = Field(description="Duplicate flood packets")
-    direct_dups: int = Field(description="Duplicate direct packets")
-    full_events: int = Field(description="Full event queue count")
+    flood_dups: int | None = Field(
+        default=None, description="Duplicate flood packets (None when fetched over the LAN)"
+    )
+    direct_dups: int | None = Field(
+        default=None, description="Duplicate direct packets (None when fetched over the LAN)"
+    )
+    full_events: int = Field(description="Error event flags (firmware err_flags)")
     recv_errors: int | None = Field(default=None, description="Radio-level RX packet errors")
     telemetry_history: list[TelemetryHistoryEntry] = Field(
         default_factory=list, description="Recent telemetry history snapshots"
