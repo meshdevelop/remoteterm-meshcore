@@ -59,14 +59,43 @@ describe('RepeaterLogin', () => {
     expect(defaultProps.onRememberPasswordChange).toHaveBeenCalledWith(true);
   });
 
-  it('shows storage warning when remember password is enabled', () => {
+  it('explains server-side storage when remember password is enabled', () => {
     render(<RepeaterLogin {...defaultProps} rememberPassword={true} />);
 
     expect(
-      screen.getByText(
-        /Passwords are stored unencrypted in local browser storage for this domain\./
-      )
+      screen.getByText(/Saved on the RemoteTerm server after a confirmed login/)
     ).toBeInTheDocument();
+  });
+
+  it('offers the saved password when the field is empty', () => {
+    const onForget = vi.fn();
+    render(
+      <RepeaterLogin {...defaultProps} savedPassword="saved" onForgetSavedPassword={onForget} />
+    );
+
+    expect(screen.getByText('Login with Saved Password')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Saved password (type to replace)')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Forget saved password'));
+    expect(onForget).toHaveBeenCalledTimes(1);
+  });
+
+  it('switches back to the password label once a password is typed', () => {
+    render(<RepeaterLogin {...defaultProps} savedPassword="saved" password="new" />);
+
+    expect(screen.getByText('Login with Password')).toBeInTheDocument();
+  });
+
+  it('explains why a saved password cannot be used', () => {
+    render(
+      <RepeaterLogin
+        {...defaultProps}
+        savedPassword="unusable"
+        savedPasswordDetail="Stored with a different radio identity."
+      />
+    );
+
+    expect(screen.getByText('Stored with a different radio identity.')).toBeInTheDocument();
+    expect(screen.getByText('Login with Password')).toBeInTheDocument();
   });
 
   it('calls onLoginAsGuest when guest button clicked', () => {

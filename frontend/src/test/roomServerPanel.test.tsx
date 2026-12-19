@@ -8,6 +8,8 @@ import type { Contact } from '../types';
 vi.mock('../api', () => ({
   api: {
     roomLogin: vi.fn(),
+    getServerPasswordStatus: vi.fn(),
+    deleteServerPassword: vi.fn(),
     roomStatus: vi.fn(),
     roomAcl: vi.fn(),
     roomLppTelemetry: vi.fn(),
@@ -44,6 +46,12 @@ describe('RoomServerPanel', () => {
     localStorage.clear();
     resetRoomCacheForTests();
     resetRememberedServerPasswordsForTests();
+    mockApi.getServerPasswordStatus.mockResolvedValue({
+      saved: false,
+      usable: false,
+      detail: null,
+    });
+    mockApi.deleteServerPassword.mockResolvedValue({ saved: false, usable: false, detail: null });
   });
 
   const timeoutResult = { status: 'timeout', authenticated: false, message: 'No reply heard' };
@@ -61,7 +69,7 @@ describe('RoomServerPanel', () => {
     render(<RoomServerPanel contact={roomContact} />);
 
     expect(await screen.findByText(/Connecting to Ops Board/)).toBeInTheDocument();
-    expect(mockApi.roomLogin).toHaveBeenCalledWith(roomContact.public_key, '');
+    expect(mockApi.roomLogin).toHaveBeenCalledWith(roomContact.public_key, { password: '' });
 
     fireEvent.click(screen.getByText('Cancel'));
     expect(await screen.findByText('Login with Password')).toBeInTheDocument();
@@ -148,16 +156,14 @@ describe('RoomServerPanel', () => {
     fireEvent.click(await screen.findByLabelText('Sync Now'));
 
     await waitFor(() => {
-      expect(mockApi.roomLogin).toHaveBeenNthCalledWith(
-        2,
-        roomContact.public_key,
-        'secret-room-password'
-      );
-      expect(mockApi.roomLogin).toHaveBeenNthCalledWith(
-        3,
-        roomContact.public_key,
-        'secret-room-password'
-      );
+      expect(mockApi.roomLogin).toHaveBeenNthCalledWith(2, roomContact.public_key, {
+        password: 'secret-room-password',
+        remember_password: false,
+      });
+      expect(mockApi.roomLogin).toHaveBeenNthCalledWith(3, roomContact.public_key, {
+        password: 'secret-room-password',
+        remember_password: false,
+      });
     });
   });
 
@@ -206,7 +212,7 @@ describe('RoomServerPanel', () => {
 
     expect(screen.queryByText(/Connecting to/)).not.toBeInTheDocument();
     await waitFor(() => {
-      expect(mockApi.roomLogin).toHaveBeenCalledWith(roomContact.public_key, '');
+      expect(mockApi.roomLogin).toHaveBeenCalledWith(roomContact.public_key, { password: '' });
     });
     expect(mockApi.roomLogin).toHaveBeenCalledTimes(1);
   });
@@ -221,7 +227,10 @@ describe('RoomServerPanel', () => {
     rerender(<RoomServerPanel contact={roomContact} />);
 
     expect(mockApi.roomLogin).toHaveBeenCalledTimes(1);
-    expect(mockApi.roomLogin).toHaveBeenCalledWith(roomContact.public_key, 'remembered-password');
+    expect(mockApi.roomLogin).toHaveBeenCalledWith(roomContact.public_key, {
+      password: 'remembered-password',
+      remember_password: true,
+    });
   });
 
   it('does not retry the auto-login after it fails', async () => {
@@ -245,5 +254,51 @@ describe('RoomServerPanel', () => {
 
     expect(slot.querySelector('[aria-label="Sync Now"]')).not.toBeNull();
     slot.remove();
+  });
+
+  it('auto-logs in with the password saved on the server', async () => {
+    mockApi.getServerPasswordStatus.mockResolvedValue({ saved: true, usable: true, detail: null });
+    mockApi.roomLogin.mockResolvedValue(okResult);
+
+    render(<RoomServerPanel contact={roomContact} />);
+
+    expect(await screen.findByLabelText('Show Tools')).toBeInTheDocument();
+    expect(mockApi.roomLogin).toHaveBeenCalledTimes(1);
+    expect(mockApi.roomLogin).toHaveBeenCalledWith(roomContact.public_key, {
+      password: '',
+      use_saved_password: true,
+    });
+  });
+
+  it('moves a remembered browser password to the server on auto-login', async () => {
+    rememberPassword('remembered-password');
+    mockApi.roomLogin.mockResolvedValue({ ...okResult, password_saved: true });
+
+    render(<RoomServerPanel contact={roomContact} />);
+
+    expect(await screen.findByLabelText('Show Tools')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        localStorage.getItem(`remoteterm-server-password:room:${roomContact.public_key}`)
+      ).toBe(null)
+    );
+  });
+
+  it('keeps the saved password when changing the password', async () => {
+    mockApi.getServerPasswordStatus.mockResolvedValue({ saved: true, usable: true, detail: null });
+    mockApi.roomLogin.mockResolvedValueOnce(timeoutResult);
+
+    render(<RoomServerPanel contact={roomContact} />);
+    fireEvent.click(await screen.findByLabelText('Change Password'));
+
+    expect(await screen.findByText('Login with Saved Password')).toBeInTheDocument();
+    expect(screen.getByText('A password is saved for this server.')).toBeInTheDocument();
+    expect(mockApi.deleteServerPassword).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('Forget saved password'));
+    await waitFor(() =>
+      expect(mockApi.deleteServerPassword).toHaveBeenCalledWith(roomContact.public_key)
+    );
+    expect(await screen.findByText('Login with Password')).toBeInTheDocument();
   });
 });

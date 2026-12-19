@@ -177,6 +177,50 @@ describe('ChannelInfoPane hidden-by-filters counts', () => {
     expect(table).not.toHaveTextContent('Malformed');
   });
 
+  it('lists the rows in filter order and adds a total row', async () => {
+    const key = 'AB'.repeat(16);
+    const channel = makeChannel(key, 'Public', false);
+    const row = (last_1h: number, last_24h: number, last_7d: number, all_time: number) => ({
+      last_1h,
+      last_24h,
+      last_48h: last_24h,
+      last_7d,
+      all_time,
+    });
+    const zero = row(0, 0, 0, 0);
+    mockGetChannelDetail.mockResolvedValue({
+      ...makeDetail(channel),
+      message_counts: row(1, 1, 1, 1),
+      filtered_counts: {
+        replay: row(0, 45, 233, 234),
+        geofence: row(25, 111, 1144, 1475),
+        age: row(0, 5, 89, 99),
+        malformed: zero,
+        one_byte: row(0, 2, 35, 55),
+        repeated_hop: row(8, 30, 203, 203),
+      },
+    });
+
+    render(<ChannelInfoPane {...baseProps} channelKey={key} channels={[channel]} />);
+
+    const table = await screen.findByRole('table', { name: 'Hidden by filters' });
+    const labels = Array.from(table.querySelectorAll('tbody tr td:first-child')).map(
+      (cell) => cell.textContent
+    );
+    expect(labels).toEqual(['1-byte path', 'Repeated hop', 'Too old/new', 'Replayed', 'Geofenced']);
+
+    const totalCells = Array.from(table.querySelectorAll('tfoot td')).map(
+      (cell) => cell.textContent
+    );
+    expect(totalCells).toEqual([
+      'Total',
+      (33).toLocaleString(),
+      (193).toLocaleString(),
+      (1704).toLocaleString(),
+      (2066).toLocaleString(),
+    ]);
+  });
+
   it('shows no filter table when nothing was hidden', async () => {
     const key = 'EE'.repeat(16);
     const channel = makeChannel(key, 'Public', false);

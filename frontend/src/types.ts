@@ -623,6 +623,19 @@ export interface CommandResponse {
   command: string;
   response: string;
   sender_timestamp: number | null;
+  /** "lan" when the command ran over the repeater's web config portal */
+  via?: string | null;
+}
+
+/** LAN access to a repeater's CLI through its web config portal */
+export interface RepeaterLanStatus {
+  enabled: boolean;
+  connected: boolean;
+  ip: string | null;
+  medium: string | null;
+  started_by_us: boolean;
+  /** Why the last connect failed or the session was dropped */
+  detail: string | null;
 }
 
 // --- Granular repeater endpoint types ---
@@ -631,6 +644,25 @@ export interface RepeaterLoginResponse {
   status: string;
   authenticated: boolean;
   message: string | null;
+  /** Outcome of remember_password=true; null/absent when not requested */
+  password_saved?: boolean | null;
+  password_note?: string | null;
+}
+
+/** Body of a repeater / room-server login. */
+export interface ServerLoginCredentials {
+  password: string;
+  /** Use the password saved on the server (only when `password` is empty) */
+  use_saved_password?: boolean;
+  /** Typed password: true saves it after a confirmed login, false forgets the saved one */
+  remember_password?: boolean | null;
+}
+
+/** Whether a password is saved on the server for a repeater / room server. */
+export interface ServerPasswordStatus {
+  saved: boolean;
+  usable: boolean;
+  detail: string | null;
 }
 
 export interface RepeaterStatusResponse {
@@ -648,8 +680,9 @@ export interface RepeaterStatusResponse {
   sent_direct: number;
   recv_flood: number;
   recv_direct: number;
-  flood_dups: number;
-  direct_dups: number;
+  /** null when fetched over the LAN (the stats-* CLI commands don't report them) */
+  flood_dups: number | null;
+  direct_dups: number | null;
   full_events: number;
   recv_errors: number | null;
   telemetry_history: TelemetryHistoryEntry[];
@@ -684,6 +717,8 @@ export interface RepeaterRadioSettingsResponse {
   duty_cycle_limit: string | null;
   repeat_enabled: string | null;
   flood_max: string | null;
+  /** LNA (LoRa FEM RX gain): "on" / "off"; null on boards without a switchable LNA */
+  lna?: string | null;
 }
 
 export interface RepeaterAdvertIntervalsResponse {
@@ -735,6 +770,84 @@ export interface TrackedTelemetryContactsResponse {
   schedule: TelemetrySchedule;
 }
 
+/** A per-packet-type number from a repeater's packet filter. */
+export interface FilterTypeCount {
+  type: number;
+  name: string;
+  count: number | null;
+  limit: number | null;
+  secs: number | null;
+  soft: string | null;
+}
+
+export interface FilterTotals {
+  hops: number | null;
+  rate: number | null;
+  channel: number | null;
+  hash: number | null;
+  malformed: number | null;
+}
+
+export interface FilterHashStats {
+  blocked: number;
+  one_byte: number | null;
+  two_byte: number | null;
+  three_byte: number | null;
+  top_types: FilterTypeCount[];
+}
+
+export interface FilterGeoState {
+  enabled: boolean | null;
+  lat: number | null;
+  lon: number | null;
+  radius_km: number | null;
+  list_size: number | null;
+  channels: string | null;
+  active: boolean | null;
+  checked: number | null;
+  judged: number | null;
+  dropped: number | null;
+}
+
+export interface FilterLoopState {
+  enabled: boolean | null;
+  dropped: number | null;
+  top_types: FilterTypeCount[];
+}
+
+/** Packet filter of a DMC-based repeater (POST /contacts/{key}/repeater/filter). */
+export interface RepeaterFilterResponse {
+  /** true: DMC filter present; false: other firmware; null: no reply */
+  supported: boolean | null;
+  enabled: boolean | null;
+  dry_run: boolean | null;
+  totals: FilterTotals | null;
+  /** Airtime saved by not forwarding; 0 when none yet */
+  saved_airtime_ms: number | null;
+  hop_drops: FilterTypeCount[];
+  /** Geofence/loop commands exist (fork firmware); null when unknown */
+  fork_available: boolean | null;
+  geo: FilterGeoState | null;
+  loop: FilterLoopState | null;
+  raw: Record<string, string | null>;
+  truncated: string[];
+}
+
+export interface RepeaterFilterDetailsResponse {
+  min_hash_bytes: number | null;
+  hop_limits: FilterTypeCount[];
+  hash: FilterHashStats | null;
+  rate_limits: FilterTypeCount[];
+  rate_drops: FilterTypeCount[];
+  rate_drops_none: boolean;
+  geo_stats: FilterGeoState | null;
+  loop_stats: FilterLoopState | null;
+  geo_channels: string | null;
+  geo_list: string | null;
+  raw: Record<string, string | null>;
+  truncated: string[];
+}
+
 export type PaneName =
   | 'status'
   | 'nodeInfo'
@@ -744,7 +857,9 @@ export type PaneName =
   | 'advertIntervals'
   | 'ownerInfo'
   | 'lppTelemetry'
-  | 'regions';
+  | 'regions'
+  | 'filter'
+  | 'filterDetails';
 
 export interface PaneState {
   loading: boolean;
@@ -895,4 +1010,25 @@ export interface StatisticsResponse {
   region_scope_24h: RegionScopeStats;
   packets_per_hour_72h: PacketsPerHourBucket[];
   noise_floor_24h: NoiseFloorHistoryStats;
+}
+
+/** GET /api/auth/status */
+export interface AuthStatus {
+  /** "none": no login; "basic": browser Basic auth; "session": login page + session cookie */
+  mode: 'none' | 'basic' | 'session';
+  authenticated: boolean;
+  username: string | null;
+  session_days: number | null;
+}
+
+/** One active login session (GET /api/auth/sessions). */
+export interface AuthSessionInfo {
+  id: string;
+  created_at: number;
+  last_seen_at: number;
+  expires_at: number;
+  user_agent: string | null;
+  ip: string | null;
+  /** The session of this browser */
+  current: boolean;
 }

@@ -41,6 +41,9 @@ app/
 │   ├── dm_ack_tracker.py        # Pending DM ACK state
 │   ├── contact_reconciliation.py # Prefix-claim, sender-key backfill, name-history wiring
 │   ├── flood_scope.py           # Firmware-version-aware flood-scope set/clear command seam
+│   ├── server_passwords.py      # Saved repeater/room passwords, encrypted with a key derived from the radio's private key
+│   ├── repeater_lan.py          # Repeater CLI over the LAN via the firmware web config portal (opt-in per repeater; LoRa fallback)
+│   ├── repeater_filter.py       # Read-only `filter` CLI command sets + reply parsing for the repeater Packet Filter pane (DMC firmware)
 │   ├── radio_lifecycle.py       # Post-connect setup and reconnect/setup helpers
 │   ├── radio_commands.py        # Radio config/private-key command workflows
 │   ├── radio_stats.py           # In-memory local radio stats sampling and noise-floor history
@@ -52,7 +55,7 @@ app/
 ├── event_handlers.py    # MeshCore event subscriptions and ACK tracking
 ├── events.py            # Typed WS event payload serialization
 ├── websocket.py         # WS manager + broadcast helpers
-├── security.py          # Optional app-wide HTTP Basic auth middleware for HTTP + WS
+├── security.py          # Optional app-wide auth for HTTP + WS: Basic auth, or session login (MESHCORE_AUTH_MODE=session)
 ├── push/                # Web Push notification subsystem
 │   ├── vapid.py                 # VAPID key generation, storage, caching
 │   ├── send.py                  # pywebpush wrapper (async via thread executor)
@@ -65,6 +68,7 @@ app/
 ├── keystore.py          # Ephemeral private/public key storage for DM decryption
 ├── frontend_static.py   # Mount/serve built frontend (production)
 └── routers/
+    ├── auth.py             # Session login: login/logout/status, active sessions
     ├── health.py
     ├── debug.py
     ├── radio.py
@@ -206,6 +210,10 @@ Both traffic buckets come from one 24h raw-packet scan (`_packet_shape_24h`) sha
 - `0` means disabled.
 - Last send time tracked in `app_settings.last_advert_time`.
 
+### Repeater CLI over the LAN
+
+`services/repeater_lan.py`. With a session open for a repeater, `batch_cli_fetch` and `send_contact_cli_command` send the commands as one `POST /api/cli` to the repeater's web config portal (chunks of 24, results polled from `/api/cli/result`) instead of one LoRa round trip each. `None` from `run_commands` means LoRa: no session, a command the portal refuses (`clock sync`, `get acl`, `log`, `start ota`, start/stop webconfig), or a failure, which also drops the session (and stops a portal RemoteTerm started). Console commands that free the portal (`start ota` needs port 80; `stop webconfig`) first close the session (`release_for_command`). For `start ota` the portal is always stopped over LoRa and the command is sent only once `/api/status` stops answering (5 s max); otherwise the console gets a "(RemoteTerm: …)" note instead. So the dashboard is on LoRa until the user connects again. The portal allows one login at a time, so a 401 triggers one re-login; 409 (another batch running) is retried three times. Plain HTTP: only private addresses, and the password is only sent after `/api/status` matched the repeater's key. Binary requests (neighbors, ACL, LPP) always use LoRa; status has the `stats-*` LAN path above.
+
 ### Fanout bus
 
 - All external integrations (MQTT, bots, webhooks, Apprise, Pushbullet, Pushover, SQS) are managed through the fanout bus (`app/fanout/`).
@@ -233,6 +241,16 @@ Web Push is a standalone subsystem in `app/push/`, separate from the fanout modu
 - Requires HTTPS (self-signed OK) and outbound internet to reach browser push services.
 
 ## API Surface (all under `/api`)
+
+### Auth (session login, `MESHCORE_AUTH_MODE=session`)
+- `POST /auth/login` — `{username, password}`; sets the `remoteterm_session` cookie (HttpOnly, SameSite=Strict, Secure over HTTPS incl. `X-Forwarded-Proto`, Max-Age = session days). 401 on wrong credentials; 429 with `Retry-After` after 5 failures from one address in 15 min. 404 when session login is off
+- `POST /auth/logout` — ends this browser's session, clears the cookie
+- `GET /auth/status` — `{mode: none|basic|session, authenticated, username, session_days}`; the frontend's `AuthGate` uses it to choose between login page and app
+- `GET /auth/sessions` — active sessions (`id`, `created_at`, `last_seen_at`, `expires_at`, `user_agent`, `ip`, `current`)
+- `DELETE /auth/sessions/{id}` — log out one session
+- `POST /auth/sessions/revoke-others` — log out all sessions except the current one
+
+In session mode the middleware lets through the page shell (everything outside `/api`, except `/docs` and `/openapi.json`) and `/api/auth/login|status|logout`; everything else, the WebSocket included, needs a valid session cookie or a correct Basic Authorization header (for scripts). Its 401 (`{"detail": "Not logged in"}`) has no `WWW-Authenticate`, so browsers don't show their dialog. Sessions slide: use extends `expires_at` (written at most once a minute per session).
 
 ### Health
 - `GET /health`
@@ -266,20 +284,28 @@ Web Push is a standalone subsystem in `app/push/`, separate from the fanout modu
 - `POST /contacts/{public_key}/flood-scope-override` — per-contact regional override for flood-routed DMs (same tri-state as the channel endpoint)
 - `POST /contacts/{public_key}/trace`
 - `POST /contacts/{public_key}/path-discovery` — discover forward/return paths, persist the learned direct route, and sync it back to the radio best-effort
-- `POST /contacts/{public_key}/repeater/login` — one attempt on the effective route, then one flood retry on timeout
-- `POST /contacts/{public_key}/repeater/status`
+- `POST /contacts/{public_key}/repeater/login` — one attempt on the effective route, then one flood retry on timeout. Body: `password`, `use_saved_password` (use the saved password when `password` is empty; 409 if none or undecryptable), `remember_password` (typed password: true saves it after a confirmed login, false forgets the saved one, null leaves it). Response adds `password_saved` / `password_note`.
+- `GET /contacts/{public_key}/server-password` — `{saved, usable, detail}` for a repeater/room server; never the password
+- `DELETE /contacts/{public_key}/server-password` — forget the saved password
+- `GET /contacts/{public_key}/repeater/lan` — LAN access switch + session (`enabled`, `connected`, `ip`, `medium`, `started_by_us`, `detail`)
+- `PUT /contacts/{public_key}/repeater/lan` — `{enabled}`; off (the default) also closes the session
+- `POST /contacts/{public_key}/repeater/lan/connect` — over LoRa `get link.status`; if the portal does not already answer on that IP, `start webconfig` over LoRa (retried once after 3 s on `still stopping`); then `GET http://<ip>/api/status` must show this repeater's `node_id` before `POST /api/login` with the admin password (the last confirmed login's, in memory, or the saved one). Failure is `connected: false` + `detail`, not an HTTP error; 409 while switched off
+- `POST /contacts/{public_key}/repeater/lan/disconnect` — portal logout; `stop webconfig` over LoRa only if RemoteTerm started it. Sessions also close after 20 min unused
+- `POST /contacts/{public_key}/repeater/status` — with a LAN session from `stats-core` / `stats-radio` / `stats-packets` (`parse_lan_status`; `flood_dups`/`direct_dups` None, no LPP sensors); otherwise, or on any parse failure, the binary request over LoRa. Recorded and sent to fanout the same way
 - `POST /contacts/{public_key}/repeater/lpp-telemetry`
 - `POST /contacts/{public_key}/repeater/neighbors`
 - `POST /contacts/{public_key}/repeater/acl`
 - `POST /contacts/{public_key}/repeater/node-info`
-- `POST /contacts/{public_key}/repeater/radio-settings`
+- `POST /contacts/{public_key}/repeater/radio-settings` — includes `lna` from `get radio.fem.rxgain` (`on`/`off`; None for `Error: unsupported`, `Unknown command` or no reply)
 - `POST /contacts/{public_key}/repeater/regions` — CLI region hierarchy, falling back to the guest anon flood-allowed names (`source`: `cli` or `anon`)
 - `POST /contacts/{public_key}/repeater/advert-intervals`
+- `POST /contacts/{public_key}/repeater/filter` — packet filter of a DutchMeshCore (DMC) repeater: sends `filter` first and only on a DMC-style reply the rest of the basic set (`filter stats air`, `filter stats hops`, `filter geo`, `filter loop`); parsed into `supported`, `enabled`, `dry_run`, `totals`, `saved_airtime_ms`, hop drops and fork-only `geo`/`loop`, plus `raw` replies and `truncated` commands. `geo`/`loop` exist only on the meshdevelop fork (`Filter: command error` elsewhere → `fork_available: false`). Command sets are fixed in `services/repeater_filter.py`; never commands that change settings or counters
+- `POST /contacts/{public_key}/repeater/filter-details` — on demand: `filter hash`, `filter hops`, `filter stats hash`, `filter rate`, `filter stats rate`, `filter stats geo`, `filter stats loop`, `filter geo channel`, `filter geo list`
 - `POST /contacts/{public_key}/repeater/owner-info`
 - `GET /contacts/{public_key}/repeater/telemetry-history` — stored telemetry history for a repeater (read-only, no radio access)
 - `POST /contacts/{public_key}/telemetry` — on-demand CayenneLPP telemetry from any contact (persists in `contact_telemetry_history`)
 - `GET /contacts/{public_key}/telemetry-history` — stored LPP telemetry history for a contact (read-only)
-- `POST /contacts/{public_key}/room/login` — one attempt on the effective route, then one flood retry on timeout
+- `POST /contacts/{public_key}/room/login` — one attempt on the effective route, then one flood retry on timeout; same password fields as the repeater login
 - `POST /contacts/{public_key}/room/status`
 - `POST /contacts/{public_key}/room/lpp-telemetry`
 - `POST /contacts/{public_key}/room/acl`
@@ -386,6 +412,9 @@ Main tables:
 - `contact_telemetry_history` (time-series LPP telemetry snapshots for tracked contacts; same schema as repeater table)
 - `fanout_configs` (MQTT, bot, webhook, Apprise, Pushbullet, Pushover, SQS integration configs)
 - `push_subscriptions` (Web Push browser subscriptions with delivery metadata; UNIQUE on endpoint)
+- `auth_sessions` (migration 082: session-login sessions; `token_hash` = SHA-256 of the cookie value, never the cookie itself; `id` is a short public id for listing/revoking; expired rows are purged on each login)
+- `repeater_lan_settings` (migration 083: per-repeater LAN switch, default off, deleted with the contact)
+- `server_passwords` (migration 081: saved repeater/room passwords, one row per contact, deleted with the contact. `ciphertext` is a PyNaCl SecretBox under BLAKE2b(contact key, key = radio private key, person `remoteterm-pw-v1`), so the database alone reveals nothing; `radio_public_key` only explains why a password saved under another radio identity no longer decrypts. Logins can't use a hash because the real password must be sent to the server. Passwords never go back to the frontend.)
 - `app_settings` (includes `vapid_private_key` and `vapid_public_key` for Web Push VAPID signing)
 
 Contact route state is canonicalized on the backend:
@@ -425,7 +454,7 @@ Note: MQTT, community MQTT, and bot configs were migrated to the `fanout_configs
 
 ## Security Posture (intentional)
 
-- No per-user authn/authz model; optionally, operators may enable app-wide HTTP Basic auth for both HTTP and WS entrypoints.
+- No per-user authn/authz model; optionally, operators may enable app-wide HTTP Basic auth, or a session login for that one account (`MESHCORE_AUTH_MODE=session`), for both HTTP and WS entrypoints.
 - No CORS restriction (`*`).
 - Bot code executes user-provided Python via `exec()`.
 
@@ -484,11 +513,13 @@ tests/
 ├── test_radio_runtime_service.py # radio_runtime seam behavior and helpers
 ├── test_radio_sync.py          # Polling, sync, advertisement
 ├── test_real_crypto.py         # Real cryptographic operations
+├── test_repeater_lan.py        # LAN access via web config: parsing, connect/disconnect, fallback, fake portal
 ├── test_repeater_routes.py     # Repeater command/telemetry/trace + granular pane endpoints
 ├── test_repository.py          # Data access layer
 ├── test_room_routes.py         # Room-server login/status/telemetry/ACL endpoints
 ├── test_rx_log_data.py         # on_rx_log_data event handler integration
 ├── test_security.py            # Optional Basic Auth middleware / config behavior
+├── test_session_auth.py        # Session login: middleware, login/logout/throttle, sessions API
 ├── test_send_messages.py       # Outgoing messages, bot triggers, concurrent sends
 ├── test_settings_router.py     # Settings endpoints, advert validation
 ├── test_push_send.py           # Web Push send/dispatch

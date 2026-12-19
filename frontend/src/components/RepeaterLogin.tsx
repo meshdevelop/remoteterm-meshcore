@@ -3,6 +3,7 @@ import { Input } from './ui/input';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
 import { shouldAutoFocusInput } from '../utils/autoFocusInput';
+import type { SavedPasswordState } from '../hooks/useRememberedServerPassword';
 
 interface RepeaterLoginProps {
   repeaterName: string;
@@ -14,6 +15,10 @@ interface RepeaterLoginProps {
   onRememberPasswordChange: (checked: boolean) => void;
   onLogin: (password: string) => Promise<void>;
   onLoginAsGuest: () => Promise<void>;
+  /** Whether a password is saved on the server; with one, an empty field logs in with it */
+  savedPassword?: SavedPasswordState;
+  savedPasswordDetail?: string | null;
+  onForgetSavedPassword?: () => void;
   description?: string;
   passwordPlaceholder?: string;
   loginLabel?: string;
@@ -30,6 +35,9 @@ export function RepeaterLogin({
   onRememberPasswordChange,
   onLogin,
   onLoginAsGuest,
+  savedPassword = 'none',
+  savedPasswordDetail = null,
+  onForgetSavedPassword,
   description = 'Log in to access repeater dashboard',
   passwordPlaceholder = 'Repeater password...',
   loginLabel = 'Login with Password',
@@ -43,6 +51,7 @@ export function RepeaterLogin({
     },
     [password, loading, onLogin]
   );
+  const useSaved = savedPassword === 'saved' && password.trim().length === 0;
 
   return (
     <div className="flex-1 flex items-center justify-center p-4">
@@ -62,7 +71,9 @@ export function RepeaterLogin({
             data-bwignore="true"
             value={password}
             onChange={(e) => onPasswordChange(e.target.value)}
-            placeholder={passwordPlaceholder}
+            placeholder={
+              savedPassword === 'saved' ? 'Saved password (type to replace)' : passwordPlaceholder
+            }
             aria-label="Repeater password"
             disabled={loading}
             autoFocus={shouldAutoFocusInput()}
@@ -83,9 +94,31 @@ export function RepeaterLogin({
 
           {rememberPassword && (
             <p className="text-xs text-muted-foreground">
-              Passwords are stored unencrypted in local browser storage for this domain. It is
-              highly recommended to login via ACLs after your first successful login; saving the
-              password is not recommended.
+              Saved on the RemoteTerm server after a confirmed login, encrypted with a key derived
+              from your radio&apos;s private key. Anyone who can open RemoteTerm can use it to log
+              in, but nobody can read it back.
+            </p>
+          )}
+
+          {savedPassword === 'saved' && (
+            <p className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>A password is saved for this server.</span>
+              {onForgetSavedPassword && (
+                <button
+                  type="button"
+                  className="underline hover:text-primary transition-colors disabled:opacity-50"
+                  disabled={loading}
+                  onClick={onForgetSavedPassword}
+                >
+                  Forget saved password
+                </button>
+              )}
+            </p>
+          )}
+
+          {savedPassword === 'unusable' && (
+            <p className="text-xs text-warning" role="status">
+              {savedPasswordDetail ?? 'The saved password cannot be used.'}
             </p>
           )}
 
@@ -97,7 +130,7 @@ export function RepeaterLogin({
 
           <div className="flex flex-col gap-2">
             <Button type="submit" disabled={loading} className="w-full">
-              {loading ? 'Logging in...' : loginLabel}
+              {loading ? 'Logging in...' : useSaved ? 'Login with Saved Password' : loginLabel}
             </Button>
             <Button
               type="button"

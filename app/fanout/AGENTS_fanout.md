@@ -89,7 +89,7 @@ Identical shape from both auto-collect (`radio_sync.py`) and manual fetch (`rout
 - `battery_volts`, `noise_floor_dbm`, `last_rssi_dbm`, `last_snr_db`
 - `packets_received`, `packets_sent`, `airtime_seconds`, `rx_airtime_seconds`
 - `uptime_seconds`, `sent_flood`, `sent_direct`, `recv_flood`, `recv_direct`
-- `flood_dups`, `direct_dups`, `full_events`, `tx_queue_len`
+- `flood_dups`, `direct_dups` (null when the manual fetch came over the LAN), `full_events`, `tx_queue_len`
 
 ### on_health(data)
 Radio health + stats snapshot, broadcast every 60s by the stats sampling loop in `radio_stats.py`:

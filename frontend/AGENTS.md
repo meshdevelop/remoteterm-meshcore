@@ -59,6 +59,7 @@ frontend/src/
 │   ├── useRealtimeAppState.ts      # WebSocket event application and reconnect recovery
 │   ├── useAppShell.ts              # App-shell view state (settings/sidebar/modals/cracker)
 │   ├── useRepeaterDashboard.ts      # Repeater dashboard state (login, panes, console, retries)
+│   ├── useRepeaterLan.ts           # Per-repeater LAN access: switch, connect after login, disconnect on logout/leave/pagehide
 │   ├── useRadioControl.ts          # Radio health/config state, reconnection, mesh discovery sweeps
 │   ├── useAppSettings.ts           # Settings, favorites, preferences migration
 │   ├── useConversationRouter.ts    # URL hash → active conversation routing
@@ -67,8 +68,10 @@ frontend/src/
 │   ├── usePushSubscription.ts      # Web Push subscription lifecycle, per-conversation filters
 │   ├── useFaviconBadge.ts          # Browser tab unread badge state
 │   ├── useEntranceSettled.ts       # Defers entrance animation work until layout settles
-│   └── useRememberedServerPassword.ts # Browser-local repeater/room password persistence
+│   └── useRememberedServerPassword.ts # Repeater/room login credentials: saved (encrypted) password on the server, session-only typed password, migration of old plain-text localStorage passwords
 ├── components/
+│   ├── AuthGate.tsx            # Wraps the app in main.tsx: login page when session login is on and there is no session (GET /api/auth/status); back to it on AUTH_REQUIRED_EVENT
+│   ├── LoginPage.tsx           # Session login form (autocomplete username/current-password for password managers); reloads on success
 │   ├── AppShell.tsx            # App-shell layout: slots for status, sidebar, panes, modals; lazy-pane mount gating
 │   ├── ConversationPane.tsx    # Active conversation surface selection (map/raw/trace/repeater/room/chat/empty)
 │   ├── visualizer/
@@ -159,6 +162,7 @@ frontend/src/
 │   │   ├── SettingsRadioAppSection.tsx    # Radio-App Management: tracked telemetry, contact management, blocked lists
 │   │   ├── SettingsDatabaseSection.tsx   # Database: DB size, storage cleanup, auto-decrypt
 │   │   ├── SettingsStatisticsSection.tsx # Read-only mesh network stats (incl. region-scope adoption)
+│   │   ├── SettingsSessionsSection.tsx  # Login & Sessions: log out, active sessions with per-session log out (session login), setup hint otherwise
 │   │   ├── SettingsAboutSection.tsx     # Version, author, license, links
 │   │   ├── ThemeSelector.tsx           # Color theme picker
 │   │   └── BulkDeleteContactsModal.tsx # Bulk contact deletion dialog
@@ -170,11 +174,13 @@ frontend/src/
 │   │   ├── RepeaterNodeInfoPane.tsx      # Repeater name, coords, clock drift
 │   │   ├── RepeaterRadioSettingsPane.tsx # Radio config + advert intervals
 │   │   ├── RepeaterRegionsPane.tsx      # Region hierarchy / flood-allowed region names
+│   │   ├── RepeaterPacketFilterPane.tsx # DMC packet filter: drops per rule (dry-run aware), fork geofence/loop rows, details on demand
 │   │   ├── RepeaterLppTelemetryPane.tsx # CayenneLPP sensor data
 │   │   ├── RepeaterOwnerInfoPane.tsx    # Owner info + guest password
 │   │   ├── RepeaterTelemetryHistoryPane.tsx # Historical telemetry chart/table
 │   │   ├── RepeaterActionsPane.tsx      # Send Advert, Sync Clock, Reboot
-│   │   └── RepeaterConsolePane.tsx      # CLI console with history
+│   │   ├── RepeaterConsolePane.tsx      # CLI console with history
+│   │   └── RepeaterLanBar.tsx           # "Use LAN when the repeater has it" switch + session state
 │   └── ui/                     # shadcn/ui primitives
 ├── types/
 │   └── d3-force-3d.d.ts       # Type declarations for d3-force-3d
@@ -358,7 +364,7 @@ Supported routes:
 - `#contact/{publicKey}`
 - `#contact/{publicKey}/{label}`
 
-Where `{section}` is one of `radio`, `local`, `radio-app`, `database`, `fanout`, `statistics`, or `about`.
+Where `{section}` is one of `radio`, `local`, `radio-app`, `database`, `fanout`, `statistics`, `sessions`, or `about`.
 
 Legacy name-based channel/contact hashes are still accepted for compatibility.
 
@@ -454,9 +460,11 @@ State: `useConversationNavigation` controls open/close via `infoPaneChannelKey`.
 
 For repeater contacts (`type=2`), `ConversationPane.tsx` renders `RepeaterDashboard` instead of the normal chat UI (ChatHeader + MessageList + MessageInput).
 
-**Login**: `RepeaterLogin` component — password or guest login via `POST /api/contacts/{key}/repeater/login`. The frontend sends exactly one request; the backend internally escalates a timed-out login to one flood retry (see `app/AGENTS.md` § "Server login route escalation"), so a single call may take up to two response windows. Do not add a client-side login retry loop on top — a `LOGIN_FAILED` result means the password was refused, not that the route needs another attempt.
+**Login**: `RepeaterLogin` component — password or guest login via `POST /api/contacts/{key}/repeater/login`. The frontend sends exactly one request; the backend internally escalates a timed-out login to one flood retry (see `app/AGENTS.md` § "Server login route escalation"), so a single call may take up to two response windows. Do not add a client-side login retry loop on top — a `LOGIN_FAILED` result means the password was refused, not that the route needs another attempt. With a usable saved password, `RepeaterDashboard` logs in once automatically when the login form would show, at most once per repeater per page load (`savedPasswordAutoLoginTried`); a failed attempt is not repeated and no panes are loaded.
 
-**Dashboard panes** (after login): Telemetry, Node Info, Neighbors, ACL, Radio Settings, Regions, Advert Intervals, Owner Info — each fetched via granular `POST /api/contacts/{key}/repeater/{pane}` endpoints. The Regions pane prefers the admin CLI hierarchy and falls back to the guest anon flood-allowed names, so its payload carries a `source` of `cli` or `anon`. Panes retry up to 3 times client-side. `Neighbors` depends on the smaller `node-info` fetch for repeater GPS, not the heavier radio-settings batch. "Load All" fetches all panes serially (parallel would queue behind the radio lock).
+**Dashboard panes** (after login): Telemetry, Node Info, Neighbors, ACL, Radio Settings, Regions, Packet Filter, Advert Intervals, Owner Info — each fetched via granular `POST /api/contacts/{key}/repeater/{pane}` endpoints. The Regions pane prefers the admin CLI hierarchy and falls back to the guest anon flood-allowed names, so its payload carries a `source` of `cli` or `anon`. Panes retry up to 3 times client-side. The Packet Filter pane (`filter`) is in Load All; its `filterDetails` pane is a sub-section ("Packet Filter details", own refresh icon, like Advert Intervals in Radio Settings) fetched only on demand. `Neighbors` depends on the smaller `node-info` fetch for repeater GPS, not the heavier radio-settings batch. Radio Settings shows an LNA row (below TX Power) only when `lna` is `on`/`off`; Telemetry then adds a grey "(LNA on|off)" next to Noise Floor, taken from `paneData.radioSettings` (not shown before Radio Settings is fetched). "Load All" fetches all panes serially (parallel would queue behind the radio lock).
+
+**LAN access**: `RepeaterLanBar` (below the login banner) holds a per-repeater switch, off by default because a repeater can report a network link RemoteTerm cannot reach. When on, `useRepeaterLan` calls `POST …/repeater/lan/connect` once per login and closes the session (`sendBeacon` to `…/lan/disconnect`) on logout, on leaving the dashboard and on `pagehide`. While connected, CLI-based panes and the console run over the portal; the bar is re-read after panes or console commands ran so a dropped session shows "Using LoRa: …" with a Connect button.
 
 **Actions pane**: Send Advert, Sync Clock, Reboot — all send CLI commands via `POST /api/contacts/{key}/command`.
 
@@ -497,7 +505,7 @@ The `SearchView` component (`components/SearchView.tsx`) provides full-text sear
 
 Web Push allows notifications even when the browser tab is closed. Requires HTTPS (self-signed OK).
 
-- **Service worker**: `frontend/public/sw.js` handles `push` events (show notification) and `notificationclick` (focus/open tab, navigate via `url_hash`). Registered in `main.tsx` on secure contexts only.
+- **Service worker**: `frontend/public/sw.js` handles `push` events (show notification) and `notificationclick` (focus/open tab, navigate via `url_hash`). Registered only while this browser has a push subscription: `usePushSubscription.subscribe` registers it, unsubscribing or deleting this browser's device removes it, and `syncServiceWorkerRegistration()` (called from `main.tsx`) keeps it updated when push is in use and removes a leftover registration otherwise. Reason: with any registered service worker, Safari loads a restored tab after a restart without the HTTP Basic auth dialog and shows the bare 401 body. For the same reason it must not get a `fetch` handler (not even a no-op).
 - **`usePushSubscription` hook**: manages the full subscription lifecycle — subscribe (register SW → `PushManager.subscribe()` → POST to backend), unsubscribe, global push-conversation toggles, device listing, and deletion.
 - **ChatHeader integration**: `BellRing` icon (amber when active) appears next to the existing desktop notification `Bell` on secure contexts. First click subscribes the browser and enables push for that conversation; subsequent clicks toggle the conversation on/off.
 - **Settings > Local**: `PushDeviceManagement` component shows subscription status, lists all registered devices with test/delete buttons. Uses `usePushSubscription` hook directly.
@@ -534,7 +542,7 @@ Traffic and sender figures use different denominators (all channels vs. decrypta
 
 ## Security Posture (intentional)
 
-- No authentication UI.
+- No authentication UI by default. With `MESHCORE_AUTH_MODE=session` the backend serves a login page flow: `AuthGate` + `LoginPage`, and `fetchJson` fires `AUTH_REQUIRED_EVENT` on a `401 {"detail": "Not logged in"}` so an ended session returns to the login page.
 - Frontend assumes trusted network usage.
 - Bot editor intentionally allows arbitrary backend bot code configuration.
 

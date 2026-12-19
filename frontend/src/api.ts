@@ -35,11 +35,18 @@ import type {
   RepeaterAclResponse,
   RepeaterAdvertIntervalsResponse,
   RepeaterLoginResponse,
+  AuthSessionInfo,
+  AuthStatus,
+  ServerLoginCredentials,
+  ServerPasswordStatus,
+  RepeaterLanStatus,
   RepeaterLppTelemetryResponse,
   RepeaterNeighborsResponse,
   RepeaterNodeInfoResponse,
   RepeaterOwnerInfoResponse,
   RepeaterRadioSettingsResponse,
+  RepeaterFilterResponse,
+  RepeaterFilterDetailsResponse,
   RepeaterRegionsResponse,
   RepeaterStatusResponse,
   TelemetryHistoryEntry,
@@ -65,6 +72,11 @@ export class ApiError extends Error {
   }
 }
 
+/** The session-login middleware's 401 detail (Basic auth never reaches JS). */
+const NOT_LOGGED_IN = 'Not logged in';
+/** Fired on window when an API call finds the session gone. */
+export const AUTH_REQUIRED_EVENT = 'remoteterm:auth-required';
+
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
   const hasBody = options?.body !== undefined;
   const res = await fetch(`${API_BASE}${url}`, {
@@ -85,6 +97,10 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
       }
     } catch {
       // Not JSON, use raw text
+    }
+    if (res.status === 401 && errorMessage === NOT_LOGGED_IN) {
+      // Session login: the session ended or was revoked; show the login page.
+      window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
     }
     throw new ApiError(errorMessage, res.status);
   }
@@ -108,6 +124,22 @@ interface DecryptResult {
 }
 
 export const api = {
+  getAuthStatus: () => fetchJson<AuthStatus>('/auth/status'),
+  login: (username: string, password: string) =>
+    fetchJson<{ ok: boolean; expires_at: number }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: () => fetchJson<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
+  getAuthSessions: () => fetchJson<AuthSessionInfo[]>('/auth/sessions'),
+  revokeAuthSession: (sessionId: string) =>
+    fetchJson<{ ok: boolean }>(`/auth/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    }),
+  revokeOtherAuthSessions: () =>
+    fetchJson<{ ok: boolean; removed: number }>('/auth/sessions/revoke-others', {
+      method: 'POST',
+    }),
   // Health
   getHealth: () => fetchJson<HealthStatus>('/health'),
 
@@ -469,10 +501,10 @@ export const api = {
   getStatistics: () => fetchJson<StatisticsResponse>('/statistics'),
 
   // Granular repeater endpoints
-  repeaterLogin: (publicKey: string, password: string) =>
+  repeaterLogin: (publicKey: string, credentials: ServerLoginCredentials) =>
     fetchJson<RepeaterLoginResponse>(`/contacts/${publicKey}/repeater/login`, {
       method: 'POST',
-      body: JSON.stringify({ password }),
+      body: JSON.stringify(credentials),
     }),
   repeaterStatus: (publicKey: string) =>
     fetchJson<RepeaterStatusResponse>(`/contacts/${publicKey}/repeater/status`, {
@@ -488,6 +520,14 @@ export const api = {
     }),
   repeaterAcl: (publicKey: string) =>
     fetchJson<RepeaterAclResponse>(`/contacts/${publicKey}/repeater/acl`, {
+      method: 'POST',
+    }),
+  repeaterFilter: (publicKey: string) =>
+    fetchJson<RepeaterFilterResponse>(`/contacts/${publicKey}/repeater/filter`, {
+      method: 'POST',
+    }),
+  repeaterFilterDetails: (publicKey: string) =>
+    fetchJson<RepeaterFilterDetailsResponse>(`/contacts/${publicKey}/repeater/filter-details`, {
       method: 'POST',
     }),
   repeaterRadioSettings: (publicKey: string) =>
@@ -519,10 +559,37 @@ export const api = {
     }),
   contactTelemetryHistory: (publicKey: string) =>
     fetchJson<TelemetryHistoryEntry[]>(`/contacts/${publicKey}/telemetry-history`),
-  roomLogin: (publicKey: string, password: string) =>
+  roomLogin: (publicKey: string, credentials: ServerLoginCredentials) =>
     fetchJson<RepeaterLoginResponse>(`/contacts/${publicKey}/room/login`, {
       method: 'POST',
-      body: JSON.stringify({ password }),
+      body: JSON.stringify(credentials),
+    }),
+  getRepeaterLan: (publicKey: string) =>
+    fetchJson<RepeaterLanStatus>(`/contacts/${publicKey}/repeater/lan`),
+  setRepeaterLan: (publicKey: string, enabled: boolean) =>
+    fetchJson<RepeaterLanStatus>(`/contacts/${publicKey}/repeater/lan`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
+  connectRepeaterLan: (publicKey: string) =>
+    fetchJson<RepeaterLanStatus>(`/contacts/${publicKey}/repeater/lan/connect`, {
+      method: 'POST',
+    }),
+  disconnectRepeaterLan: (publicKey: string) =>
+    fetchJson<RepeaterLanStatus>(`/contacts/${publicKey}/repeater/lan/disconnect`, {
+      method: 'POST',
+    }),
+  /** Fire-and-forget disconnect that survives the page being closed */
+  disconnectRepeaterLanBeacon: (publicKey: string) => {
+    const url = `${API_BASE}/contacts/${publicKey}/repeater/lan/disconnect`;
+    if (typeof navigator !== 'undefined' && navigator.sendBeacon?.(url)) return;
+    void fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
+  },
+  getServerPasswordStatus: (publicKey: string) =>
+    fetchJson<ServerPasswordStatus>(`/contacts/${publicKey}/server-password`),
+  deleteServerPassword: (publicKey: string) =>
+    fetchJson<ServerPasswordStatus>(`/contacts/${publicKey}/server-password`, {
+      method: 'DELETE',
     }),
   roomStatus: (publicKey: string) =>
     fetchJson<RepeaterStatusResponse>(`/contacts/${publicKey}/room/status`, {

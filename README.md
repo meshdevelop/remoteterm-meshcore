@@ -52,6 +52,7 @@ Connect your radio over serial, TCP, or BLE. Then you can:
 Anyone who can open the app can run Python code on the server through the bots. You have these options to limit access:
 
 - **HTTP Basic auth:** set `MESHCORE_BASIC_AUTH_USERNAME` and `MESHCORE_BASIC_AUTH_PASSWORD`. This is a simple gate for the whole app. Use it only with HTTPS, because Basic auth credentials are not safe on plain HTTP.
+- **Login page with sessions (this fork):** additionally set `MESHCORE_AUTH_MODE=session`. RemoteTerm then shows its own login page instead of the browser's dialog, so password managers can save and fill it in, and keeps you logged in for `MESHCORE_AUTH_SESSION_DAYS` (default 30) after your last visit. Active sessions can be reviewed and logged out under Settings → Login & Sessions.
 - **No bots:** set `MESHCORE_DISABLE_BOTS=true`. The server then runs no bot code and refuses bot configuration changes through the API.
 - **A reverse proxy:** for stronger access control, put the app behind a proxy such as Nginx. User accounts and permissions are not part of this app.
 
@@ -287,6 +288,8 @@ You configure RemoteTerm with environment variables. Use only one radio connecti
 | `MESHCORE_DISABLE_BOTS` | false | Turns off the bot system. No bot code runs, and the API refuses bot configuration changes. Basic auth gives better protection. |
 | `MESHCORE_BASIC_AUTH_USERNAME` | | Username for HTTP Basic auth on the whole app. Set it together with `MESHCORE_BASIC_AUTH_PASSWORD`. |
 | `MESHCORE_BASIC_AUTH_PASSWORD` | | Password for HTTP Basic auth on the whole app. Set it together with `MESHCORE_BASIC_AUTH_USERNAME`. |
+| `MESHCORE_AUTH_MODE` | `basic` | `basic`: the browser's login dialog. `session`: a login page with a session cookie, using the same username and password. |
+| `MESHCORE_AUTH_SESSION_DAYS` | `30` | Session login: days a session stays valid after its last use (1–365). |
 | `MESHCORE_VAPID_SUBJECT` | `mailto:noreply@meshcore.local` | Contact for Web Push (the VAPID `sub` claim). It must start with `mailto:` or `https:`. Apple rejects the `.local` default, so for iOS and Safari, set a real address, for example `mailto:you@example.com`. |
 
 Examples:

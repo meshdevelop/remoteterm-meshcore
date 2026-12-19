@@ -1,8 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { RepeaterDashboard } from '../components/RepeaterDashboard';
+import {
+  RepeaterDashboard,
+  resetSavedPasswordAutoLoginForTests,
+} from '../components/RepeaterDashboard';
 import type { UseRepeaterDashboardResult } from '../hooks/useRepeaterDashboard';
-import type { Contact, Conversation } from '../types';
+import type { Contact, Conversation, RepeaterLanStatus } from '../types';
+import { api } from '../api';
 
 // Mock the hook — typed as mutable version of the return type
 const mockHook: {
@@ -22,6 +26,8 @@ const mockHook: {
     ownerInfo: null,
     lppTelemetry: null,
     regions: null,
+    filter: null,
+    filterDetails: null,
   },
   paneStates: {
     status: { loading: false, attempt: 0, error: null },
@@ -33,6 +39,8 @@ const mockHook: {
     ownerInfo: { loading: false, attempt: 0, error: null },
     lppTelemetry: { loading: false, attempt: 0, error: null },
     regions: { loading: false, attempt: 0, error: null },
+    filter: { loading: false, attempt: 0, error: null },
+    filterDetails: { loading: false, attempt: 0, error: null },
   },
   consoleHistory: [],
   consoleLoading: false,
@@ -56,9 +64,34 @@ vi.mock('../hooks/useRepeaterDashboard', () => ({
 vi.mock('../api', () => ({
   api: {
     repeaterTelemetryHistory: vi.fn().mockResolvedValue([]),
+    getServerPasswordStatus: vi
+      .fn()
+      .mockResolvedValue({ saved: false, usable: false, detail: null }),
+    deleteServerPassword: vi.fn().mockResolvedValue({ saved: false, usable: false, detail: null }),
     setContactRoutingOverride: vi.fn().mockResolvedValue({ status: 'ok' }),
+    getRepeaterLan: vi.fn(),
+    setRepeaterLan: vi.fn(),
+    connectRepeaterLan: vi.fn(),
+    disconnectRepeaterLanBeacon: vi.fn(),
   },
 }));
+
+const LAN_OFF: RepeaterLanStatus = {
+  enabled: false,
+  connected: false,
+  ip: null,
+  medium: null,
+  started_by_us: false,
+  detail: null,
+};
+const LAN_CONNECTED: RepeaterLanStatus = {
+  ...LAN_OFF,
+  enabled: true,
+  connected: true,
+  ip: '192.168.18.58',
+  medium: 'wifi',
+  started_by_us: true,
+};
 
 // Mock sonner toast
 vi.mock('../components/ui/sonner', () => ({
@@ -140,6 +173,10 @@ function createDeferred<T>() {
 describe('RepeaterDashboard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetSavedPasswordAutoLoginForTests();
+    vi.mocked(api.getRepeaterLan).mockResolvedValue(LAN_OFF);
+    vi.mocked(api.setRepeaterLan).mockResolvedValue({ ...LAN_OFF, enabled: true });
+    vi.mocked(api.connectRepeaterLan).mockResolvedValue(LAN_CONNECTED);
     // Reset mock hook state
     mockHook.loggedIn = false;
     mockHook.loginLoading = false;
@@ -156,6 +193,8 @@ describe('RepeaterDashboard', () => {
       ownerInfo: null,
       lppTelemetry: null,
       regions: null,
+      filter: null,
+      filterDetails: null,
     };
     mockHook.paneStates = {
       status: { loading: false, attempt: 0, error: null },
@@ -167,6 +206,8 @@ describe('RepeaterDashboard', () => {
       ownerInfo: { loading: false, attempt: 0, error: null },
       lppTelemetry: { loading: false, attempt: 0, error: null },
       regions: { loading: false, attempt: 0, error: null },
+      filter: { loading: false, attempt: 0, error: null },
+      filterDetails: { loading: false, attempt: 0, error: null },
     };
     mockHook.consoleHistory = [];
     mockHook.consoleLoading = false;
@@ -246,6 +287,80 @@ describe('RepeaterDashboard', () => {
     render(<RepeaterDashboard {...defaultProps} />);
 
     expect(screen.getByText('Invalid password')).toBeInTheDocument();
+  });
+
+  async function mockSavedPassword(usable = true) {
+    const { api } = await import('../api');
+    vi.mocked(api.getServerPasswordStatus).mockResolvedValue({
+      saved: true,
+      usable,
+      detail: usable ? null : 'different radio identity',
+    });
+    return api;
+  }
+
+  async function resetPasswordStatus() {
+    const { api } = await import('../api');
+    vi.mocked(api.getServerPasswordStatus).mockResolvedValue({
+      saved: false,
+      usable: false,
+      detail: null,
+    });
+  }
+
+  it('logs in once automatically with the saved password', async () => {
+    await mockSavedPassword();
+    vi.mocked(mockHook.login).mockResolvedValue({
+      status: 'error',
+      authenticated: false,
+      message: 'refused',
+    });
+
+    const { unmount } = render(<RepeaterDashboard {...defaultProps} />);
+    await waitFor(() =>
+      expect(mockHook.login).toHaveBeenCalledWith({ password: '', use_saved_password: true })
+    );
+    expect(mockHook.login).toHaveBeenCalledTimes(1);
+    expect(mockHook.loadAll).not.toHaveBeenCalled();
+
+    // No automatic retry after a failed login, also not after navigating back.
+    unmount();
+    render(<RepeaterDashboard {...defaultProps} />);
+    expect(await screen.findByText('Login with Saved Password')).toBeInTheDocument();
+    expect(mockHook.login).toHaveBeenCalledTimes(1);
+
+    // The button still works.
+    fireEvent.click(screen.getByText('Login with Saved Password'));
+    await waitFor(() => expect(mockHook.login).toHaveBeenCalledTimes(2));
+    await resetPasswordStatus();
+  });
+
+  it('does not log in automatically when already logged in', async () => {
+    await mockSavedPassword();
+    mockHook.loggedIn = true;
+
+    render(<RepeaterDashboard {...defaultProps} />);
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mockHook.login).not.toHaveBeenCalled();
+    await resetPasswordStatus();
+  });
+
+  it('does not log in automatically without a usable saved password', async () => {
+    await mockSavedPassword(false);
+
+    render(<RepeaterDashboard {...defaultProps} />);
+    expect(await screen.findByText('different radio identity')).toBeInTheDocument();
+
+    expect(mockHook.login).not.toHaveBeenCalled();
+    await resetPasswordStatus();
+  });
+
+  it('does not log in automatically when no password is saved', async () => {
+    render(<RepeaterDashboard {...defaultProps} />);
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mockHook.login).not.toHaveBeenCalled();
   });
 
   it('returns to an empty login form when re-entering the password', () => {
@@ -540,6 +655,67 @@ describe('RepeaterDashboard', () => {
     const formatted = screen.getByText('910.525 MHz, BW 62.5 kHz, SF7, CR5');
     expect(formatted).toBeInTheDocument();
     expect(formatted).toHaveAttribute('title', '910.5250244,62.5,7,5');
+  });
+
+  it('shows LNA state in Radio Settings and next to the noise floor once known', () => {
+    mockHook.loggedIn = true;
+    mockHook.paneData.status = {
+      battery_volts: 4.2,
+      tx_queue_len: 0,
+      noise_floor_dbm: -98,
+      last_rssi_dbm: -85,
+      last_snr_db: 7.5,
+      packets_received: 100,
+      packets_sent: 50,
+      airtime_seconds: 600,
+      rx_airtime_seconds: 1200,
+      uptime_seconds: 86400,
+      sent_flood: 10,
+      sent_direct: 40,
+      recv_flood: 30,
+      recv_direct: 70,
+      flood_dups: 1,
+      direct_dups: 0,
+      full_events: 0,
+      recv_errors: 5,
+      telemetry_history: [],
+    };
+    mockHook.paneData.radioSettings = {
+      firmware_version: 'v1.0',
+      radio: '869.618,62.5,8,8',
+      tx_power: '22',
+      airtime_factor: '0',
+      duty_cycle_limit: '100.0%',
+      repeat_enabled: '1',
+      flood_max: '3',
+      lna: 'on',
+    };
+
+    render(<RepeaterDashboard {...defaultProps} />);
+
+    expect(screen.getByText('LNA')).toBeInTheDocument();
+    expect(screen.getByText('on')).toBeInTheDocument();
+    expect(screen.getByText('-98 dBm')).toBeInTheDocument();
+    expect(screen.getByText('(LNA on)')).toBeInTheDocument();
+  });
+
+  it('hides LNA when the board has none or Radio Settings is not fetched', () => {
+    mockHook.loggedIn = true;
+    mockHook.paneData.radioSettings = {
+      firmware_version: 'v1.0',
+      radio: '869.618,62.5,8,8',
+      tx_power: '22',
+      airtime_factor: '0',
+      duty_cycle_limit: '100.0%',
+      repeat_enabled: '1',
+      flood_max: '3',
+      lna: null,
+    };
+
+    render(<RepeaterDashboard {...defaultProps} />);
+
+    expect(screen.queryByText('LNA')).not.toBeInTheDocument();
+    expect(screen.queryByText(/\(LNA /)).not.toBeInTheDocument();
   });
 
   it('shows fetched time and relative age when pane data has been loaded', () => {
@@ -911,6 +1087,83 @@ describe('RepeaterDashboard', () => {
       await deferred.promise;
 
       expect(screen.getByText('1 samples')).toBeInTheDocument();
+    });
+  });
+
+  describe('LAN access', () => {
+    it('is off by default and does not connect', async () => {
+      mockHook.loggedIn = true;
+      render(<RepeaterDashboard {...defaultProps} />);
+
+      const box = await screen.findByRole('checkbox', { name: /Use LAN/ });
+      expect(box).toHaveAttribute('data-state', 'unchecked');
+      expect(api.connectRepeaterLan).not.toHaveBeenCalled();
+    });
+
+    it('connects after login when switched on, and closes on leaving', async () => {
+      mockHook.loggedIn = true;
+      vi.mocked(api.getRepeaterLan).mockResolvedValue({ ...LAN_OFF, enabled: true });
+      const { unmount } = render(<RepeaterDashboard {...defaultProps} />);
+
+      expect(await screen.findByText('Commands via Wi-Fi, 192.168.18.58')).toBeInTheDocument();
+      expect(api.connectRepeaterLan).toHaveBeenCalledTimes(1);
+
+      unmount();
+      expect(api.disconnectRepeaterLanBeacon).toHaveBeenCalledWith(defaultProps.conversation.id);
+    });
+
+    it('switching on saves the choice and connects', async () => {
+      mockHook.loggedIn = true;
+      render(<RepeaterDashboard {...defaultProps} />);
+
+      fireEvent.click(await screen.findByRole('checkbox', { name: /Use LAN/ }));
+
+      await waitFor(() =>
+        expect(api.setRepeaterLan).toHaveBeenCalledWith(defaultProps.conversation.id, true)
+      );
+      expect(await screen.findByText('Commands via Wi-Fi, 192.168.18.58')).toBeInTheDocument();
+    });
+
+    it('shows why it is using LoRa and offers to connect again', async () => {
+      mockHook.loggedIn = true;
+      vi.mocked(api.getRepeaterLan).mockResolvedValue({ ...LAN_OFF, enabled: true });
+      vi.mocked(api.connectRepeaterLan).mockResolvedValueOnce({
+        ...LAN_OFF,
+        enabled: true,
+        detail: 'web config on 192.168.18.58 not reachable (ConnectTimeout)',
+      });
+      render(<RepeaterDashboard {...defaultProps} />);
+
+      expect(await screen.findByText(/Using LoRa: web config on/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+      expect(await screen.findByText('Commands via Wi-Fi, 192.168.18.58')).toBeInTheDocument();
+    });
+
+    it('re-reads the state after a console command, e.g. start ota closing the session', async () => {
+      mockHook.loggedIn = true;
+      vi.mocked(api.getRepeaterLan).mockResolvedValue({ ...LAN_OFF, enabled: true });
+      const { rerender } = render(<RepeaterDashboard {...defaultProps} />);
+      expect(await screen.findByText('Commands via Wi-Fi, 192.168.18.58')).toBeInTheDocument();
+
+      mockHook.consoleLoading = true;
+      rerender(<RepeaterDashboard {...defaultProps} />);
+      vi.mocked(api.getRepeaterLan).mockResolvedValue({
+        ...LAN_OFF,
+        enabled: true,
+        detail: 'closed for `start ota`; LoRa only until you connect again',
+      });
+      mockHook.consoleLoading = false;
+      rerender(<RepeaterDashboard {...defaultProps} />);
+
+      expect(await screen.findByText(/Using LoRa: closed for `start ota`/)).toBeInTheDocument();
+      expect(api.connectRepeaterLan).toHaveBeenCalledTimes(1); // no automatic reconnect
+    });
+
+    it('does nothing before login', async () => {
+      vi.mocked(api.getRepeaterLan).mockResolvedValue({ ...LAN_OFF, enabled: true });
+      render(<RepeaterDashboard {...defaultProps} />);
+      await waitFor(() => expect(api.getRepeaterLan).toHaveBeenCalled());
+      expect(api.connectRepeaterLan).not.toHaveBeenCalled();
     });
   });
 });

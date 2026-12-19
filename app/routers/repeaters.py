@@ -14,6 +14,10 @@ from app.models import (
     NeighborInfo,
     RepeaterAclResponse,
     RepeaterAdvertIntervalsResponse,
+    RepeaterFilterDetailsResponse,
+    RepeaterFilterResponse,
+    RepeaterLanStatus,
+    RepeaterLanUpdate,
     RepeaterLoginRequest,
     RepeaterLoginResponse,
     RepeaterLppTelemetryResponse,
@@ -24,17 +28,22 @@ from app.models import (
     RepeaterRegionEntry,
     RepeaterRegionsResponse,
     RepeaterStatusResponse,
+    ServerPasswordStatus,
     TelemetryHistoryEntry,
 )
 from app.repository import ContactRepository, RepeaterTelemetryRepository
+from app.repository.repeater_lan_settings import RepeaterLanSettingsRepository
 from app.routers.contacts import _ensure_on_radio, _resolve_contact_or_404
 from app.routers.server_control import (
+    apply_remember_password,
     batch_cli_fetch,
     fetch_repeater_owner_info_binary,
     prepare_authenticated_contact_connection,
     require_server_capable_contact,
+    resolve_login_password,
     send_contact_cli_command,
 )
+from app.services import repeater_filter, repeater_lan, server_passwords
 from app.services.radio_runtime import radio_runtime as radio_manager
 
 logger = logging.getLogger(__name__)
@@ -81,13 +90,95 @@ async def repeater_login(public_key: str, request: RepeaterLoginRequest) -> Repe
     radio_manager.require_connected()
     contact = await _resolve_contact_or_404(public_key)
     _require_repeater(contact)
+    password = await resolve_login_password(contact, request)
 
     async with radio_manager.radio_operation(
         "repeater_login",
         pause_polling=True,
         suspend_auto_fetch=True,
     ) as mc:
-        return await prepare_repeater_connection(mc, contact, request.password)
+        response = await prepare_repeater_connection(mc, contact, password)
+    if response.authenticated and password:
+        # In memory only: the LAN login to the web config portal needs it.
+        repeater_lan.remember_password(contact.public_key, password)
+    return await apply_remember_password(contact, request, response)
+
+
+async def _lan_status(public_key: str) -> RepeaterLanStatus:
+    session = repeater_lan.get_session(public_key)
+    return RepeaterLanStatus(
+        enabled=await RepeaterLanSettingsRepository.is_enabled(public_key),
+        connected=session is not None,
+        ip=session.ip if session else None,
+        medium=session.medium if session else None,
+        started_by_us=session.started_by_us if session else False,
+        detail=repeater_lan.get_detail(public_key),
+    )
+
+
+@router.get("/{public_key}/repeater/lan", response_model=RepeaterLanStatus)
+async def get_repeater_lan(public_key: str) -> RepeaterLanStatus:
+    """LAN access switch and session state for a repeater."""
+    contact = await _resolve_contact_or_404(public_key)
+    _require_repeater(contact)
+    return await _lan_status(contact.public_key)
+
+
+@router.put("/{public_key}/repeater/lan", response_model=RepeaterLanStatus)
+async def set_repeater_lan(public_key: str, request: RepeaterLanUpdate) -> RepeaterLanStatus:
+    """Switch LAN access on or off; off also closes an open session."""
+    contact = await _resolve_contact_or_404(public_key)
+    _require_repeater(contact)
+    await RepeaterLanSettingsRepository.set_enabled(contact.public_key, request.enabled)
+    if not request.enabled:
+        await repeater_lan.disconnect(contact)
+    return await _lan_status(contact.public_key)
+
+
+@router.post("/{public_key}/repeater/lan/connect", response_model=RepeaterLanStatus)
+async def connect_repeater_lan(public_key: str) -> RepeaterLanStatus:
+    """Open a web config session (discovery and start go over LoRa).
+
+    A failure is not an HTTP error: the response has ``connected: false`` and the
+    reason in ``detail``, and the dashboard keeps using LoRa.
+    """
+    contact = await _resolve_contact_or_404(public_key)
+    _require_repeater(contact)
+    if not await RepeaterLanSettingsRepository.is_enabled(contact.public_key):
+        raise HTTPException(status_code=409, detail="LAN access is off for this repeater")
+    radio_manager.require_connected()
+    try:
+        await repeater_lan.connect(contact)
+    except repeater_lan.LanError:
+        pass  # reason is in the status detail
+    return await _lan_status(contact.public_key)
+
+
+@router.post("/{public_key}/repeater/lan/disconnect", response_model=RepeaterLanStatus)
+async def disconnect_repeater_lan(public_key: str) -> RepeaterLanStatus:
+    """Close the web config session; stops the portal if RemoteTerm started it."""
+    contact = await _resolve_contact_or_404(public_key)
+    _require_repeater(contact)
+    await repeater_lan.disconnect(contact)
+    return await _lan_status(contact.public_key)
+
+
+@router.get("/{public_key}/server-password", response_model=ServerPasswordStatus)
+async def get_server_password_status(public_key: str) -> ServerPasswordStatus:
+    """Whether a password is saved for this repeater / room server (never the password)."""
+    contact = await _resolve_contact_or_404(public_key)
+    require_server_capable_contact(contact)
+    saved, usable, detail = await server_passwords.password_status(contact.public_key)
+    return ServerPasswordStatus(saved=saved, usable=usable, detail=detail)
+
+
+@router.delete("/{public_key}/server-password", response_model=ServerPasswordStatus)
+async def delete_server_password(public_key: str) -> ServerPasswordStatus:
+    """Forget the saved password for this repeater / room server."""
+    contact = await _resolve_contact_or_404(public_key)
+    require_server_capable_contact(contact)
+    await server_passwords.forget_password(contact.public_key)
+    return ServerPasswordStatus(saved=False, usable=False)
 
 
 @router.post("/{public_key}/repeater/status", response_model=RepeaterStatusResponse)
@@ -98,46 +189,55 @@ async def repeater_status(public_key: str) -> RepeaterStatusResponse:
     _require_repeater(contact)
 
     lpp_raw = None
-    async with radio_manager.radio_operation(
-        "repeater_status", pause_polling=True, suspend_auto_fetch=True
-    ) as mc:
-        # Ensure contact is on radio for routing
-        await _ensure_on_radio(mc, contact)
+    # With a LAN session, the stats-core/-radio/-packets CLI commands give the same
+    # numbers (except duplicate counts) without airtime; otherwise the binary request.
+    lan_replies = await repeater_lan.run_commands(contact, list(repeater_lan.LAN_STATUS_COMMANDS))
+    response = repeater_lan.parse_lan_status(lan_replies) if lan_replies else None
+    if response is None:
+        async with radio_manager.radio_operation(
+            "repeater_status", pause_polling=True, suspend_auto_fetch=True
+        ) as mc:
+            # Ensure contact is on radio for routing
+            await _ensure_on_radio(mc, contact)
 
-        status = await mc.commands.req_status_sync(contact.public_key, timeout=10, min_timeout=5)
+            status = await mc.commands.req_status_sync(
+                contact.public_key, timeout=10, min_timeout=5
+            )
 
-        # Best-effort LPP sensor fetch while we still hold the lock
-        if status is not None:
-            try:
-                lpp_raw = await mc.commands.req_telemetry_sync(
-                    contact.public_key, timeout=10, min_timeout=5
-                )
-            except Exception as e:
-                logger.debug("LPP sensor fetch failed for %s (non-fatal): %s", public_key[:12], e)
+            # Best-effort LPP sensor fetch while we still hold the lock
+            if status is not None:
+                try:
+                    lpp_raw = await mc.commands.req_telemetry_sync(
+                        contact.public_key, timeout=10, min_timeout=5
+                    )
+                except Exception as e:
+                    logger.debug(
+                        "LPP sensor fetch failed for %s (non-fatal): %s", public_key[:12], e
+                    )
 
-    if status is None:
-        raise HTTPException(status_code=422, detail="No status response from repeater")
+        if status is None:
+            raise HTTPException(status_code=422, detail="No status response from repeater")
 
-    response = RepeaterStatusResponse(
-        battery_volts=status.get("bat", 0) / 1000.0,
-        tx_queue_len=status.get("tx_queue_len", 0),
-        noise_floor_dbm=status.get("noise_floor", 0),
-        last_rssi_dbm=status.get("last_rssi", 0),
-        last_snr_db=status.get("last_snr", 0.0),
-        packets_received=status.get("nb_recv", 0),
-        packets_sent=status.get("nb_sent", 0),
-        airtime_seconds=status.get("airtime", 0),
-        rx_airtime_seconds=status.get("rx_airtime", 0),
-        uptime_seconds=status.get("uptime", 0),
-        sent_flood=status.get("sent_flood", 0),
-        sent_direct=status.get("sent_direct", 0),
-        recv_flood=status.get("recv_flood", 0),
-        recv_direct=status.get("recv_direct", 0),
-        flood_dups=status.get("flood_dups", 0),
-        direct_dups=status.get("direct_dups", 0),
-        full_events=status.get("full_evts", 0),
-        recv_errors=status.get("recv_errors"),
-    )
+        response = RepeaterStatusResponse(
+            battery_volts=status.get("bat", 0) / 1000.0,
+            tx_queue_len=status.get("tx_queue_len", 0),
+            noise_floor_dbm=status.get("noise_floor", 0),
+            last_rssi_dbm=status.get("last_rssi", 0),
+            last_snr_db=status.get("last_snr", 0.0),
+            packets_received=status.get("nb_recv", 0),
+            packets_sent=status.get("nb_sent", 0),
+            airtime_seconds=status.get("airtime", 0),
+            rx_airtime_seconds=status.get("rx_airtime", 0),
+            uptime_seconds=status.get("uptime", 0),
+            sent_flood=status.get("sent_flood", 0),
+            sent_direct=status.get("sent_direct", 0),
+            recv_flood=status.get("recv_flood", 0),
+            recv_direct=status.get("recv_direct", 0),
+            flood_dups=status.get("flood_dups", 0),
+            direct_dups=status.get("direct_dups", 0),
+            full_events=status.get("full_evts", 0),
+            recv_errors=status.get("recv_errors"),
+        )
 
     # Record to telemetry history as a JSON blob (best-effort)
     now = int(time.time())
@@ -336,6 +436,38 @@ async def repeater_node_info(public_key: str) -> RepeaterNodeInfoResponse:
     return RepeaterNodeInfoResponse(**results)
 
 
+@router.post("/{public_key}/repeater/filter", response_model=RepeaterFilterResponse)
+async def repeater_filter_status(public_key: str) -> RepeaterFilterResponse:
+    """Packet filter settings and drop counts of a DMC-based repeater (admin CLI).
+
+    Sends `filter` first; only when that answers like DMC firmware are the other
+    read-only commands of the basic set sent, so other repeaters cost one request.
+    """
+    radio_manager.require_connected()
+    contact = await _resolve_contact_or_404(public_key)
+    _require_repeater(contact)
+
+    raw = await batch_cli_fetch(contact, "repeater_filter", [repeater_filter.FILTER_PROBE])
+    if repeater_filter.is_filter_supported(raw.get("filter")):
+        raw.update(
+            await batch_cli_fetch(contact, "repeater_filter", repeater_filter.FILTER_BASIC_COMMANDS)
+        )
+    return repeater_filter.build_filter_response(raw)
+
+
+@router.post("/{public_key}/repeater/filter-details", response_model=RepeaterFilterDetailsResponse)
+async def repeater_filter_details(public_key: str) -> RepeaterFilterDetailsResponse:
+    """On-demand packet filter details: limits, per-rule breakdowns, fork statistics."""
+    radio_manager.require_connected()
+    contact = await _resolve_contact_or_404(public_key)
+    _require_repeater(contact)
+
+    raw = await batch_cli_fetch(
+        contact, "repeater_filter_details", repeater_filter.FILTER_DETAIL_COMMANDS
+    )
+    return repeater_filter.build_filter_details(raw)
+
+
 @router.post("/{public_key}/repeater/radio-settings", response_model=RepeaterRadioSettingsResponse)
 async def repeater_radio_settings(public_key: str) -> RepeaterRadioSettingsResponse:
     """Fetch radio settings from a repeater via radio/config CLI commands."""
@@ -350,6 +482,7 @@ async def repeater_radio_settings(public_key: str) -> RepeaterRadioSettingsRespo
             ("ver", "firmware_version"),
             ("get radio", "radio"),
             ("get tx", "tx_power"),
+            ("get radio.fem.rxgain", "lna"),
             ("get af", "airtime_factor"),
             ("get dutycycle", "duty_cycle_limit"),
             ("get repeat", "repeat_enabled"),
@@ -365,7 +498,21 @@ async def repeater_radio_settings(public_key: str) -> RepeaterRadioSettingsRespo
         dc = dc.strip()
         if dc.startswith("??") or dc.lower().startswith("error"):
             results["duty_cycle_limit"] = None
+    results["lna"] = normalize_lna_reply(results.get("lna"))
     return RepeaterRadioSettingsResponse(**results)
+
+
+def normalize_lna_reply(reply: str | None) -> str | None:
+    """`get radio.fem.rxgain` → "on" / "off"; None for boards without a switchable LNA.
+
+    Boards with an LNA the firmware can switch (e.g. Heltec V4) reply "on"/"off"; others
+    reply "Error: unsupported", and firmware without the command "Unknown command" or
+    "??: ...". All of those, and a missing reply, mean: don't show it.
+    """
+    if reply is None:
+        return None
+    value = reply.strip().lower()
+    return value if value in ("on", "off") else None
 
 
 @router.post(

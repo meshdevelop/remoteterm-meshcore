@@ -1,12 +1,14 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { AuthGate } from './components/AuthGate';
 import './index.css';
 import './themes.css';
 import './styles.css';
 import { getSavedTheme, applyTheme, initFollowOSListener } from './utils/theme';
 import { applyFontScale, getSavedFontScale } from './utils/fontScale';
 import { PushSubscriptionProvider } from './contexts/PushSubscriptionContext';
+import { syncServiceWorkerRegistration } from './hooks/usePushSubscription';
 import { DistanceUnitProvider } from './contexts/DistanceUnitContext';
 import { PathHopWidthProvider } from './contexts/PathHopWidthContext';
 import { RichPayloadProvider } from './contexts/RichPayloadContext';
@@ -30,21 +32,21 @@ window.addEventListener('vite:preloadError', (event) => {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <PushSubscriptionProvider>
-      <DistanceUnitProvider>
-        <RichPayloadProvider>
-          <PathHopWidthProvider>
-            <App />
-          </PathHopWidthProvider>
-        </RichPayloadProvider>
-      </DistanceUnitProvider>
-    </PushSubscriptionProvider>
+    <AuthGate>
+      <PushSubscriptionProvider>
+        <DistanceUnitProvider>
+          <RichPayloadProvider>
+            <PathHopWidthProvider>
+              <App />
+            </PathHopWidthProvider>
+          </RichPayloadProvider>
+        </DistanceUnitProvider>
+      </PushSubscriptionProvider>
+    </AuthGate>
   </StrictMode>
 );
 
-// Register service worker for Web Push (requires secure context)
-if ('serviceWorker' in navigator && window.isSecureContext) {
-  navigator.serviceWorker.register('./sw.js').catch((err) => {
-    console.warn('Service worker registration failed:', err);
-  });
-}
+// The service worker is only registered when Web Push is switched on in this
+// browser (usePushSubscription.subscribe). Here: keep it updated if push is in
+// use, otherwise remove a registration left from before.
+void syncServiceWorkerRegistration();

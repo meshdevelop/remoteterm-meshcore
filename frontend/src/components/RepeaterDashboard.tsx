@@ -9,6 +9,7 @@ import { RepeaterLogin } from './RepeaterLogin';
 import { ServerLoginStatusBanner } from './ServerLoginStatusBanner';
 import { useRememberedServerPassword } from '../hooks/useRememberedServerPassword';
 import { useRepeaterDashboard } from '../hooks/useRepeaterDashboard';
+import { useRepeaterLan } from '../hooks/useRepeaterLan';
 import { handleKeyboardActivate } from '../utils/a11y';
 import { isValidLocation } from '../utils/pathUtils';
 import { ContactStatusInfo } from './ContactStatusInfo';
@@ -19,11 +20,13 @@ import { NeighborsPane } from './repeater/RepeaterNeighborsPane';
 import { AclPane } from './repeater/RepeaterAclPane';
 import { NodeInfoPane } from './repeater/RepeaterNodeInfoPane';
 import { RadioSettingsPane } from './repeater/RepeaterRadioSettingsPane';
+import { PacketFilterPane } from './repeater/RepeaterPacketFilterPane';
 import { LppTelemetryPane } from './repeater/RepeaterLppTelemetryPane';
 import { OwnerInfoPane } from './repeater/RepeaterOwnerInfoPane';
 import { RegionsPane } from './repeater/RepeaterRegionsPane';
 import { ActionsPane } from './repeater/RepeaterActionsPane';
 import { ConsolePane } from './repeater/RepeaterConsolePane';
+import { RepeaterLanBar } from './repeater/RepeaterLanBar';
 import { TelemetryHistoryPane } from './repeater/RepeaterTelemetryHistoryPane';
 import { ContactPathDiscoveryModal } from './ContactPathDiscoveryModal';
 
@@ -51,6 +54,13 @@ interface RepeaterDashboardProps {
   onToggleTrackedTelemetry: (publicKey: string) => Promise<void>;
   autoLoginAndLoadAll?: boolean;
   onAutoLoginConsumed?: () => void;
+}
+
+// Repeaters already tried with the saved password in this page load.
+const savedPasswordAutoLoginTried = new Set<string>();
+
+export function resetSavedPasswordAutoLoginForTests() {
+  savedPasswordAutoLoginTried.clear();
 }
 
 export function RepeaterDashboard({
@@ -101,9 +111,14 @@ export function RepeaterDashboard({
     setPassword,
     rememberPassword,
     setRememberPassword,
-    persistAfterLogin,
-    forgetPassword,
+    savedState,
+    savedDetail,
+    credentialsFor,
+    afterLogin,
+    clearTypedPassword,
+    forgetSavedPassword,
   } = useRememberedServerPassword('repeater', conversation.id);
+  const lan = useRepeaterLan(conversation.id, loggedIn);
 
   // Telemetry history: preload from stored data, refresh from live status
   const [telemetryHistory, setTelemetryHistory] = useState<TelemetryHistoryEntry[]>([]);
@@ -137,6 +152,18 @@ export function RepeaterDashboard({
     setTelemetryHistory(liveHistory);
   }, [paneData.status?.telemetry_history]);
 
+  // Log in with the saved password once per repeater per page load. A refused or
+  // unanswered login leaves the form as it is: no retries, and navigating back
+  // doesn't try again (every login is mesh traffic). Panes are not loaded.
+  useEffect(() => {
+    if (loggedIn || loginLoading || autoLoginAndLoadAll) return;
+    if (savedState !== 'saved' || savedPasswordAutoLoginTried.has(conversation.id)) return;
+    savedPasswordAutoLoginTried.add(conversation.id);
+    void handleRepeaterLogin('');
+    // handleRepeaterLogin is recreated every render; the guards above make this run once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoLoginAndLoadAll, conversation.id, loggedIn, loginLoading, savedState]);
+
   // Command palette "ACL login + load all" auto-action
   const autoLoginConsumedRef = useRef(false);
   useEffect(() => {
@@ -149,20 +176,30 @@ export function RepeaterDashboard({
   const isFav = contact?.favorite ?? false;
 
   const handleRepeaterLogin = async (nextPassword: string) => {
-    await login(nextPassword);
-    persistAfterLogin(nextPassword);
+    const credentials = credentialsFor(nextPassword);
+    const response = await login(credentials);
+    afterLogin(credentials, response);
   };
   const handleRepeaterGuestLogin = async () => {
     await loginAsGuest();
-    persistAfterLogin('');
   };
   const handleReenterPassword = () => {
-    forgetPassword();
+    clearTypedPassword();
     resetLogin();
   };
 
   // Loading all panes indicator
   const anyLoading = Object.values(paneStates).some((s) => s.loading);
+
+  // After panes or console commands ran, re-read the LAN state: a dropped session
+  // falls back to LoRa on the server, and the bar should say so.
+  const lanBusy = anyLoading || consoleLoading;
+  const lanWasBusyRef = useRef(false);
+  const refreshLan = lan.refresh;
+  useEffect(() => {
+    if (lanWasBusyRef.current && !lanBusy && lan.status?.connected) refreshLan();
+    lanWasBusyRef.current = lanBusy;
+  }, [lanBusy, lan.status?.connected, refreshLan]);
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
@@ -327,18 +364,22 @@ export function RepeaterDashboard({
             onRememberPasswordChange={setRememberPassword}
             onLogin={handleRepeaterLogin}
             onLoginAsGuest={handleRepeaterGuestLogin}
+            savedPassword={savedState}
+            savedPasswordDetail={savedDetail}
+            onForgetSavedPassword={() => void forgetSavedPassword()}
           />
         ) : (
           <div className="space-y-4">
             <ServerLoginStatusBanner
               attempt={lastLoginAttempt}
               loading={loginLoading}
-              canRetryPassword={password.trim().length > 0}
+              canRetryPassword={password.trim().length > 0 || savedState === 'saved'}
               onRetryPassword={() => handleRepeaterLogin(password)}
               onRetryBlank={handleRepeaterGuestLogin}
               onReenterPassword={handleReenterPassword}
               blankRetryLabel="Retry Existing-Access Login"
             />
+            <RepeaterLanBar lan={lan} />
             {/* Top row: Telemetry + Radio Settings | Node Info + Neighbors */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-stretch">
               <div className="flex flex-col gap-4">
@@ -350,6 +391,7 @@ export function RepeaterDashboard({
                 />
                 <TelemetryPane
                   data={paneData.status}
+                  lna={paneData.radioSettings?.lna}
                   state={paneStates.status}
                   onRefresh={() => refreshPane('status')}
                   disabled={anyLoading}
@@ -399,6 +441,15 @@ export function RepeaterDashboard({
                   state={paneStates.regions}
                   onRefresh={() => refreshPane('regions')}
                   disabled={anyLoading}
+                />
+                <PacketFilterPane
+                  data={paneData.filter}
+                  state={paneStates.filter}
+                  onRefresh={() => refreshPane('filter')}
+                  disabled={anyLoading}
+                  details={paneData.filterDetails}
+                  detailsState={paneStates.filterDetails}
+                  onLoadDetails={() => refreshPane('filterDetails')}
                 />
               </div>
               <div className="flex flex-col gap-4">

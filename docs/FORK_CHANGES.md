@@ -23,10 +23,16 @@ pull requests, each section below is written so it can be used as the body of an
 | 9 | Home Assistant: per-channel counters, entities kept across restarts | counters opt-in; restart behaviour always | [→](#9-home-assistant) |
 | 10 | Queued/history messages coming back on the wrong channel | always on | [→](#10-queued-messages-on-the-wrong-channel) |
 | 11 | `meshcore://` contact link field in New Contact | always on | [→](#11-meshcore-contact-link-field) |
+| 12 | Repeater/room passwords saved encrypted on the server instead of in the browser | always on | [→](#12-saved-repeater-and-room-passwords) |
+| 13 | Packet Filter pane in the repeater dashboard (DMC firmware) | loaded on demand | [→](#13-packet-filter-pane) |
+| 14 | Login page with sessions instead of the browser's Basic auth dialog | off (`MESHCORE_AUTH_MODE=basic`) | [→](#14-session-login) |
+| 15 | Service worker only while web push is in use | always on | [→](#15-service-worker-only-for-web-push) |
+| 16 | LNA status in Radio Settings and next to the noise floor | boards with a switchable LNA | [→](#16-lna-status) |
+| 17 | Repeater CLI over the LAN (web config portal) instead of LoRa | off, per repeater | [→](#17-repeater-cli-over-the-lan) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
-With all settings at their defaults the fork behaves like upstream, apart from items 9 (restart behaviour), 10
-and 11.
+With all settings at their defaults the fork behaves like upstream, apart from items 9 (restart behaviour), 10,
+11, 12 and 15.
 
 ### Fit with upstream's guiding principles
 
@@ -39,7 +45,7 @@ and 11.
 
 ### Notes for merging
 
-- **Migration numbers.** This fork uses migrations `_070` – `_078` for its own columns. Upstream's
+- **Migration numbers.** This fork uses migrations `_070` – `_078`, `_081` and `_082` for its own columns and tables. Upstream's
   `_070_reach_settings` and `_071_summary_providers` were renumbered to `_079` and `_080` here (both are
   idempotent, so the order doesn't matter for existing databases). If upstream takes these changes, the fork's
   migrations need new numbers after upstream's latest one.
@@ -198,7 +204,8 @@ Filters drop messages silently, so the fork adds three ways to see what they cat
 
 - **Hidden-message counters.** One row per distinct hidden message (hash of text + sender timestamp), so
   echoes via other routes and historical re-decryption count once. The channel info pane shows a "Hidden by
-  filters" table (1h / 24h / 48h / 7d / all) once anything was hidden. Commits `f87be8f` · migration `_074`.
+  filters" table (1h / 24h / 7d / all) once anything was hidden, with its rows in the order the filters are
+  applied and a Total row that sums each column. Commits `f87be8f`, `27ad5ff` · migration `_074`.
 - **"Why was this kept?"** In the route dialog of an incoming channel message: the message id (click to copy)
   and a button that re-runs every filter on the stored message with the current settings and locations. It
   shows each filter's verdict, the earlier copy for a replay, and per route the hops with their located
@@ -237,6 +244,119 @@ The New Contact tab gets a field for pasting a link from a MeshCore contact QR c
 (`meshcore://contact/add?name=...&public_key=...&type=...`), which fills in name, public key and type. Invalid
 links and unsupported types show an inline error. Commit `1faf8e7`.
 
+## 12. Saved repeater and room passwords
+
+**Problem.** "Remember password" kept repeater and room-server passwords in plain text in the browser's local
+storage: readable by anyone with access to that browser profile, and only available in that one browser.
+
+**What it does.** Remembered passwords are stored on the server instead, in a `server_passwords` table, after a
+confirmed login. A login has to send the real password, so it can't be hashed; it is encrypted with PyNaCl's
+SecretBox (XSalsa20-Poly1305, already a dependency). The key is derived per contact from the radio's private key,
+which RemoteTerm reads from the companion at every connect and keeps in memory only:
+
+    key = BLAKE2b(contact public key, key = radio private key, person = "remoteterm-pw-v1")
+
+So a copy of the database, or a `SELECT` on it, reveals nothing without the radio. A password saved under
+another radio identity no longer decrypts; RemoteTerm says so and the next login with the password replaces it.
+
+- The password never goes back to the browser. The login form shows "A password is saved for this server" with
+  "Login with Saved Password" and "Forget saved password"; typing a password uses (and, with "Remember" ticked,
+  replaces) that one instead.
+- Room servers auto-login with the saved password. The repeater dashboard logs in with it once when it opens,
+  at most once per repeater per page load; a failed attempt is not repeated and no panes are loaded.
+- Passwords remembered by older versions are moved from the browser to the server on the next confirmed login
+  and then deleted from local storage.
+- A saved password is deleted with its contact.
+- Anyone who can open RemoteTerm can *use* a saved password to log in (not read it). Enable the optional HTTP
+  Basic auth (`MESHCORE_BASIC_AUTH_USERNAME` / `MESHCORE_BASIC_AUTH_PASSWORD`) if others can reach the web UI.
+
+**API.** Login bodies gain `use_saved_password` and `remember_password`; responses gain `password_saved` /
+`password_note`. `GET` / `DELETE /contacts/{key}/server-password` report or forget a saved password.
+
+**Migration.** `_081`.
+
+## 13. Packet Filter pane
+
+**Problem.** DutchMeshCore (DMC) repeater firmware can refuse to forward packets (hop limits, rate limits,
+1-byte paths, malformed packets, ...), and this fork's firmware adds a geofence and a loop check. Their
+counters were only visible by typing `filter` commands in the console.
+
+**What it does.** A "Packet Filter" pane in the repeater dashboard shows the airtime the filter saved and, per
+rule, how many packets were dropped since boot (or would have been, under dry run), including the geofence and
+loop check on the fork's firmware.
+
+- Fetched over the mesh like the other panes, with a fixed set of read-only `filter` commands (admin login).
+  `filter` goes first; on other firmware the pane stops there and says so, so other repeaters cost one request.
+- Load All fetches the basic set (5 commands: `filter`, `filter stats air`, `filter stats hops`, `filter geo`,
+  `filter loop`); the "Packet Filter details" sub-section (own refresh icon, like Advert Intervals) fetches limits, per-rule
+  breakdowns and the geofence/loop statistics on demand.
+- Replies are parsed leniently; unmatched replies are shown raw, cut-off replies are flagged, and a missing reply
+  shows "no reply" for that row only.
+- There is no total row: under dry run one packet can be counted by several rules.
+
+**API.** `POST /contacts/{key}/repeater/filter`, `POST /contacts/{key}/repeater/filter-details`.
+
+## 14. Session login
+
+**Problem.** HTTP Basic auth relies on the browser's own login dialog. Safari saves the password from that dialog
+but doesn't reliably fill it in again, so it has to be typed after every browser restart; there is no way to log
+out, or to see which devices have access.
+
+**What it does.** With `MESHCORE_AUTH_MODE=session` (same `MESHCORE_BASIC_AUTH_USERNAME` / `_PASSWORD`),
+RemoteTerm shows its own login page. A successful login sets a session cookie (HttpOnly, SameSite=Strict, Secure on
+HTTPS) that stays valid for `MESHCORE_AUTH_SESSION_DAYS` (default 30) after the last use.
+
+- Sessions are stored server-side (`auth_sessions`), only as a SHA-256 of the cookie value.
+- Settings → Login & Sessions lists the active sessions (browser, address, last used, expiry) with "Log out" per
+  session and "Log out all other sessions".
+- After 5 failed logins from one address in 15 minutes, that address has to wait.
+- The page shell stays public (it holds no data); the API and WebSocket need a session. A correct Basic
+  Authorization header is still accepted for scripts, but browsers never get the Basic auth dialog.
+- `basic` (the default) keeps upstream behaviour.
+
+**API.** `/api/auth/login`, `/logout`, `/status`, `/sessions`, `DELETE /sessions/{id}`,
+`/sessions/revoke-others`. **Migration.** `_082`.
+
+## 15. Service worker only for web push
+
+With any registered service worker, Safari restores a tab after a browser restart without showing the Basic auth
+dialog and displays the bare 401 body instead. The service worker is now registered only while the browser has a web
+push subscription, and removed otherwise; its no-op `fetch` handler is gone too.
+
+## 16. LNA status
+
+The Radio Settings batch also sends `get radio.fem.rxgain`. On boards whose firmware can switch the LNA (e.g. Heltec
+V4) it replies `on` or `off`, shown as an **LNA** row below TX Power. Because the LNA raises the measured noise floor,
+the Telemetry pane then shows `(LNA on)` / `(LNA off)` in grey next to Noise Floor. Boards without a switchable LNA
+(`Error: unsupported`) and older firmware (`Unknown command`) show neither. The state is read only; nothing changes it.
+
+## 17. Repeater CLI over the LAN
+
+Repeaters with Wi-Fi or Ethernet firmware (the MQTT observer builds) serve a web config portal with a CLI endpoint.
+The repeater dashboard has a switch **Use LAN when the repeater has it**, off by default and remembered per repeater:
+a repeater can report a network link that RemoteTerm cannot reach.
+
+When it is on, RemoteTerm after each login asks the repeater over LoRa for `get link.status`, looks whether the portal
+already answers on that address (then it leaves it running afterwards), otherwise sends `start webconfig` (once more
+after 3 s if a stop is still finishing), checks that `http://<ip>/api/status` answers with this repeater's node id in
+LAN mode, and only then logs in with the admin password
+(the one of the last confirmed login, kept in memory, or the saved password). After that the CLI-based panes (Radio
+Settings, Advert Intervals, Node Info, Owner Info, Regions, Packet Filter) and the console run over HTTP: about a second
+per pane, no airtime. Telemetry also comes over the LAN, from the `stats-core`, `stats-radio` and `stats-packets`
+commands (they only answer local callers, never the mesh); they have no duplicate counts, so Duplicates shows "—" then,
+and no LPP sensors are attached to that history snapshot. Neighbors, ACL and LPP telemetry are binary mesh requests
+without a usable CLI equivalent (a CLI reply is at most 160 characters) and stay on LoRa, as do
+`clock sync`, `get acl`, `log` and `start ota`, which the portal refuses. Any failure falls back to LoRa.
+
+The session is closed on logout, on leaving the dashboard or closing the page, and after 20 minutes without use.
+`stop webconfig` is sent only when RemoteTerm started the portal. Typing `start ota` in the console (it needs port 80,
+which the portal holds) closes the session, sends `stop webconfig` over LoRa (also when the portal was already running:
+you asked for OTA) and waits up to 5 s until the portal no longer answers; only then `start ota` goes out. If the stop
+got lost or the portal keeps answering, the console says so and `start ota` is not sent. Typing `stop webconfig` closes
+the session too. The dashboard then stays on LoRa until **Connect** is clicked. Notes: the portal has one login at a time, so a
+browser on the portal page gets logged out (RemoteTerm logs in again when it is the one thrown out); the traffic is
+plain HTTP, so only private addresses are used. **Migration.** `_083`.
+
 ---
 
 ## Suggested upstream issues
@@ -253,5 +373,8 @@ order (later ones build on earlier ones):
 6. Geofence filter with map-imported repeater locations (sections 5, 6)
 7. Filter diagnostics: "Why was this kept?" and the filter shield (section 8)
 8. Home Assistant per-channel counters (section 9, first part)
+9. Saved repeater and room passwords (section 12) — independent of everything else
+10. Packet Filter pane (section 13) — useful for anyone running DMC repeater firmware
+11. Session login (section 14) and the service worker change (section 15)
 
 Each issue can link to the relevant commits in this fork as a reference implementation.

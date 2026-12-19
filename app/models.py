@@ -639,6 +639,39 @@ class RepeaterLoginRequest(BaseModel):
     password: str = Field(
         default="", description="Repeater password (empty string for guest login)"
     )
+    use_saved_password: bool = Field(
+        default=False,
+        description=(
+            "Log in with the password saved on the server for this contact. Only used when "
+            "`password` is empty; 409 when none is saved or it cannot be decrypted."
+        ),
+    )
+    remember_password: bool | None = Field(
+        default=None,
+        description=(
+            "For a typed password: true saves it (encrypted) after a confirmed login, false "
+            "deletes any saved password, null leaves the saved password as it is."
+        ),
+    )
+
+
+class RepeaterLanStatus(BaseModel):
+    """LAN access to a repeater's CLI through its web config portal."""
+
+    enabled: bool = Field(description="The user switched LAN access on for this repeater")
+    connected: bool = Field(description="A web config session is open")
+    ip: str | None = Field(default=None, description="Repeater LAN address while connected")
+    medium: str | None = Field(default=None, description='"wifi" or "ethernet" when known')
+    started_by_us: bool = Field(
+        default=False, description="RemoteTerm started the portal and stops it when done"
+    )
+    detail: str | None = Field(
+        default=None, description="Why the last connect failed or the session was dropped"
+    )
+
+
+class RepeaterLanUpdate(BaseModel):
+    enabled: bool
 
 
 class RepeaterLoginResponse(BaseModel):
@@ -650,6 +683,24 @@ class RepeaterLoginResponse(BaseModel):
         default=None,
         description="Optional warning or error message when authentication was not confirmed",
     )
+    password_saved: bool | None = Field(
+        default=None,
+        description=(
+            "Outcome of remember_password=true: true when the password is now saved, false when "
+            "it was not (login not confirmed, or no radio key); null when not requested"
+        ),
+    )
+    password_note: str | None = Field(
+        default=None, description="Why the password was not saved, when password_saved is false"
+    )
+
+
+class ServerPasswordStatus(BaseModel):
+    """Whether a password is saved for a repeater / room server. Never the password itself."""
+
+    saved: bool = Field(description="A password is stored for this contact")
+    usable: bool = Field(description="It can be decrypted with the current radio key")
+    detail: str | None = Field(default=None, description="Why a saved password is not usable")
 
 
 class RepeaterStatusResponse(BaseModel):
@@ -669,9 +720,13 @@ class RepeaterStatusResponse(BaseModel):
     sent_direct: int = Field(description="Direct packets sent")
     recv_flood: int = Field(description="Flood packets received")
     recv_direct: int = Field(description="Direct packets received")
-    flood_dups: int = Field(description="Duplicate flood packets")
-    direct_dups: int = Field(description="Duplicate direct packets")
-    full_events: int = Field(description="Full event queue count")
+    flood_dups: int | None = Field(
+        default=None, description="Duplicate flood packets (None when fetched over the LAN)"
+    )
+    direct_dups: int | None = Field(
+        default=None, description="Duplicate direct packets (None when fetched over the LAN)"
+    )
+    full_events: int = Field(description="Error event flags (firmware err_flags)")
     recv_errors: int | None = Field(default=None, description="Radio-level RX packet errors")
     telemetry_history: list[TelemetryHistoryEntry] = Field(
         default_factory=list, description="Recent telemetry history snapshots"
@@ -705,6 +760,13 @@ class RepeaterRadioSettingsResponse(BaseModel):
     )
     repeat_enabled: str | None = Field(default=None, description="Repeat mode enabled")
     flood_max: str | None = Field(default=None, description="Max flood hops")
+    lna: str | None = Field(
+        default=None,
+        description=(
+            "LoRa FEM RX gain (LNA) from `get radio.fem.rxgain`: 'on' or 'off'; None on "
+            "boards without a switchable LNA, older firmware, or no reply"
+        ),
+    )
 
 
 class RepeaterAdvertIntervalsResponse(BaseModel):
@@ -760,6 +822,109 @@ class RepeaterRegionsResponse(BaseModel):
         default=None,
         description="'cli' = full admin hierarchy; 'anon' = guest flood-allowed names only",
     )
+
+
+class FilterTypeCount(BaseModel):
+    """A per-packet-type number from the repeater filter (drops, a limit, or both)."""
+
+    type: int = Field(description="Packet type number (00-11)")
+    name: str = Field(description="Packet type name, e.g. GRP_TXT")
+    count: int | None = Field(default=None, description="Drops for this type")
+    limit: int | None = Field(default=None, description="Configured limit for this type")
+    secs: int | None = Field(default=None, description="Rate window in seconds (rate rules)")
+    soft: str | None = Field(default=None, description="Soft-limit flag as sent (rate rules)")
+
+
+class FilterTotals(BaseModel):
+    """Drop totals per DMC rule, from the `filter` summary line."""
+
+    hops: int | None = None
+    rate: int | None = None
+    channel: int | None = None
+    hash: int | None = None
+    malformed: int | None = None
+
+
+class FilterHashStats(BaseModel):
+    """`filter stats hash`: packets dropped for a too-short path hash."""
+
+    blocked: int
+    one_byte: int | None = None
+    two_byte: int | None = None
+    three_byte: int | None = None
+    top_types: list[FilterTypeCount] = Field(default_factory=list)
+
+
+class FilterGeoState(BaseModel):
+    """Geofence state from `filter geo` and `filter stats geo` (fork firmware)."""
+
+    enabled: bool | None = None
+    lat: float | None = None
+    lon: float | None = None
+    radius_km: float | None = None
+    list_size: int | None = Field(default=None, description="Repeater locations in the list")
+    channels: str | None = Field(default=None, description="Geofenced channels as sent, `*` = all")
+    active: bool | None = Field(default=None, description="Stats: circle and list present")
+    checked: int | None = None
+    judged: int | None = None
+    dropped: int | None = Field(default=None, description="Dropped, or would drop under dry run")
+
+
+class FilterLoopState(BaseModel):
+    """Loop check from `filter loop` and `filter stats loop` (fork firmware)."""
+
+    enabled: bool | None = None
+    dropped: int | None = Field(default=None, description="Dropped, or would drop under dry run")
+    top_types: list[FilterTypeCount] = Field(default_factory=list)
+
+
+class RepeaterFilterResponse(BaseModel):
+    """Packet filter settings and drop statistics of a DMC-based repeater.
+
+    Read with a fixed set of read-only `filter` CLI commands. Every parsed field
+    can be None (no reply, or a reply that didn't match); ``raw`` always holds the
+    replies as received, keyed by command.
+    """
+
+    supported: bool | None = Field(
+        description="True: the firmware has the filter; False: it doesn't; None: no reply"
+    )
+    enabled: bool | None = None
+    dry_run: bool | None = Field(
+        default=None, description="Dry run: counts are packets that would have been dropped"
+    )
+    totals: FilterTotals | None = None
+    saved_airtime_ms: int | None = Field(
+        default=None, description="Airtime saved by not forwarding (0 when none yet)"
+    )
+    hop_drops: list[FilterTypeCount] = Field(default_factory=list)
+    fork_available: bool | None = Field(
+        default=None,
+        description="Geofence/loop commands exist (fork firmware); None when unknown",
+    )
+    geo: FilterGeoState | None = Field(default=None, description="From `filter geo`")
+    loop: FilterLoopState | None = Field(default=None, description="From `filter loop`")
+    raw: dict[str, str | None] = Field(default_factory=dict)
+    truncated: list[str] = Field(
+        default_factory=list, description="Commands whose reply was cut off (ends in `..`)"
+    )
+
+
+class RepeaterFilterDetailsResponse(BaseModel):
+    """On-demand filter details: limits, per-rule breakdowns and fork statistics."""
+
+    min_hash_bytes: int | None = None
+    hop_limits: list[FilterTypeCount] = Field(default_factory=list)
+    hash: FilterHashStats | None = None
+    rate_limits: list[FilterTypeCount] = Field(default_factory=list)
+    rate_drops: list[FilterTypeCount] = Field(default_factory=list)
+    rate_drops_none: bool = Field(default=False, description="Repeater reported no rate drops")
+    geo_stats: FilterGeoState | None = Field(default=None, description="From `filter stats geo`")
+    loop_stats: FilterLoopState | None = Field(default=None, description="From `filter stats loop`")
+    geo_channels: str | None = None
+    geo_list: str | None = Field(default=None, description="Geofence list status as sent")
+    raw: dict[str, str | None] = Field(default_factory=dict)
+    truncated: list[str] = Field(default_factory=list)
 
 
 class LppSensor(BaseModel):
@@ -932,6 +1097,9 @@ class CommandResponse(BaseModel):
     response: str = Field(description="Response from the repeater")
     sender_timestamp: int | None = Field(
         default=None, description="Timestamp from the repeater's response"
+    )
+    via: str | None = Field(
+        default=None, description='"lan" when the command ran over the web config portal'
     )
 
 

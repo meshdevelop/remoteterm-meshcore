@@ -1,29 +1,40 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api } from '../api';
+import { toast } from '../components/ui/sonner';
+import type { RepeaterLoginResponse, ServerLoginCredentials } from '../types';
 
 type ServerLoginKind = 'repeater' | 'room';
 
-type StoredPassword = {
-  password: string;
-};
+/** Whether the backend holds a saved (encrypted) password for this server. */
+export type SavedPasswordState = 'loading' | 'none' | 'saved' | 'unusable';
 
-const STORAGE_KEY_PREFIX = 'remoteterm-server-password';
-const inMemoryPasswords = new Map<string, StoredPassword>();
+// Older versions kept remembered passwords in plain text in localStorage. They
+// are moved to the backend on the next confirmed login and then deleted here.
+const LEGACY_STORAGE_KEY_PREFIX = 'remoteterm-server-password';
+// The last typed password per server, for this browser session only (retry,
+// Sync Now). Never persisted.
+const inMemoryPasswords = new Map<string, string>();
 
 function getStorageKey(kind: ServerLoginKind, publicKey: string): string {
-  return `${STORAGE_KEY_PREFIX}:${kind}:${publicKey}`;
+  return `${LEGACY_STORAGE_KEY_PREFIX}:${kind}:${publicKey}`;
 }
 
-function loadStoredPassword(kind: ServerLoginKind, publicKey: string): StoredPassword | null {
+function loadLegacyPassword(storageKey: string): string {
   try {
-    const raw = localStorage.getItem(getStorageKey(kind, publicKey));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredPassword>;
-    if (typeof parsed.password !== 'string' || parsed.password.length === 0) {
-      return null;
-    }
-    return { password: parsed.password };
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return '';
+    const parsed = JSON.parse(raw) as { password?: unknown };
+    return typeof parsed.password === 'string' ? parsed.password : '';
   } catch {
-    return null;
+    return '';
+  }
+}
+
+function removeLegacyPassword(storageKey: string) {
+  try {
+    localStorage.removeItem(storageKey);
+  } catch {
+    // localStorage may be unavailable
   }
 }
 
@@ -31,92 +42,123 @@ export function resetRememberedServerPasswordsForTests() {
   inMemoryPasswords.clear();
 }
 
-function loadInitialPassword(kind: ServerLoginKind, publicKey: string) {
-  const stored = loadStoredPassword(kind, publicKey);
-  if (stored) return { password: stored.password, remember: true };
-  const inMemory = inMemoryPasswords.get(getStorageKey(kind, publicKey));
-  return { password: inMemory?.password ?? '', remember: false };
-}
+export const GUEST_LOGIN: ServerLoginCredentials = { password: '' };
 
 export function useRememberedServerPassword(kind: ServerLoginKind, publicKey: string) {
   const storageKey = useMemo(() => getStorageKey(kind, publicKey), [kind, publicKey]);
-  // Loaded synchronously so mount-time effects (auto-login) see it on first render.
-  const [initial] = useState(() => loadInitialPassword(kind, publicKey));
-  const [password, setPassword] = useState(initial.password);
-  const [rememberPassword, setRememberPassword] = useState(initial.remember);
-  // Mirrors what was loaded from storage. Unlike `password` it never changes as
-  // the user types, so callers can key one-shot effects (auto-login) off it.
-  const [storedPassword, setStoredPassword] = useState(initial.password);
+  // Loaded synchronously so mount-time effects see it on first render.
+  const [legacyPassword, setLegacyPassword] = useState(() => loadLegacyPassword(storageKey));
+  const [password, setPassword] = useState(
+    () => legacyPassword || inMemoryPasswords.get(storageKey) || ''
+  );
+  const [rememberPassword, setRememberPassword] = useState(() => legacyPassword !== '');
+  const [savedState, setSavedState] = useState<SavedPasswordState>('loading');
+  const [savedDetail, setSavedDetail] = useState<string | null>(null);
 
   useEffect(() => {
-    const stored = loadStoredPassword(kind, publicKey);
-    if (stored) {
-      setPassword(stored.password);
-      setStoredPassword(stored.password);
-      setRememberPassword(true);
-      return;
-    }
+    const legacy = loadLegacyPassword(storageKey);
+    setLegacyPassword(legacy);
+    setPassword(legacy || inMemoryPasswords.get(storageKey) || '');
+    setRememberPassword(legacy !== '');
+    setSavedState('loading');
+    setSavedDetail(null);
 
-    const inMemoryStored = inMemoryPasswords.get(storageKey);
-    if (inMemoryStored) {
-      setPassword(inMemoryStored.password);
-      setStoredPassword(inMemoryStored.password);
-      setRememberPassword(false);
-      return;
-    }
-
-    setPassword('');
-    setStoredPassword('');
-    setRememberPassword(false);
-  }, [kind, publicKey, storageKey]);
-
-  const persistAfterLogin = useCallback(
-    (submittedPassword: string) => {
-      const trimmedPassword = submittedPassword.trim();
-      if (!trimmedPassword) {
-        return;
-      }
-
-      inMemoryPasswords.set(storageKey, { password: trimmedPassword });
-
-      if (!rememberPassword) {
-        try {
-          localStorage.removeItem(storageKey);
-        } catch {
-          // localStorage may be unavailable
+    let cancelled = false;
+    api
+      .getServerPasswordStatus(publicKey)
+      .then((status) => {
+        if (cancelled) return;
+        if (status.saved && status.usable) {
+          setSavedState('saved');
+          setRememberPassword(true);
+          if (legacy) {
+            // The backend already has one: the plain-text copy can go.
+            removeLegacyPassword(storageKey);
+            setLegacyPassword('');
+            setPassword(inMemoryPasswords.get(storageKey) || '');
+          }
+        } else {
+          setSavedState(status.saved ? 'unusable' : 'none');
+          setSavedDetail(status.detail ?? null);
         }
-      } else {
-        try {
-          localStorage.setItem(storageKey, JSON.stringify({ password: trimmedPassword }));
-        } catch {
-          // localStorage may be unavailable
-        }
-      }
+      })
+      .catch(() => {
+        if (!cancelled) setSavedState('none');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [publicKey, storageKey]);
 
-      setPassword(trimmedPassword);
+  /** What the password button sends: the typed password, else the saved one. */
+  const credentialsFor = useCallback(
+    (typed: string): ServerLoginCredentials => {
+      const trimmed = typed.trim();
+      if (trimmed) return { password: trimmed, remember_password: rememberPassword };
+      if (savedState === 'saved') return { password: '', use_saved_password: true };
+      return GUEST_LOGIN;
     },
-    [rememberPassword, storageKey]
+    [rememberPassword, savedState]
   );
 
-  const forgetPassword = useCallback(() => {
+  /** Record the outcome of a login made with ``credentialsFor``. */
+  const afterLogin = useCallback(
+    (credentials: ServerLoginCredentials, response: RepeaterLoginResponse | null) => {
+      if (!credentials.password) return;
+      inMemoryPasswords.set(storageKey, credentials.password);
+      if (credentials.remember_password === false) {
+        removeLegacyPassword(storageKey);
+        setLegacyPassword('');
+        setSavedState('none');
+        return;
+      }
+      if (response?.password_saved) {
+        removeLegacyPassword(storageKey);
+        setLegacyPassword('');
+        setSavedState('saved');
+        setSavedDetail(null);
+      } else if (response?.password_saved === false && response.authenticated) {
+        toast.warning('Password not saved', {
+          description: response.password_note ?? undefined,
+        });
+      }
+    },
+    [storageKey]
+  );
+
+  /** Back to an empty form, e.g. after a mistyped password. Keeps a saved password. */
+  const clearTypedPassword = useCallback(() => {
     inMemoryPasswords.delete(storageKey);
-    try {
-      localStorage.removeItem(storageKey);
-    } catch {
-      // localStorage may be unavailable
-    }
+    removeLegacyPassword(storageKey);
+    setLegacyPassword('');
     setPassword('');
-    setStoredPassword('');
-    setRememberPassword(false);
   }, [storageKey]);
+
+  const forgetSavedPassword = useCallback(async () => {
+    clearTypedPassword();
+    setRememberPassword(false);
+    try {
+      await api.deleteServerPassword(publicKey);
+      setSavedState('none');
+      setSavedDetail(null);
+    } catch (err) {
+      toast.error('Could not forget the saved password', {
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  }, [clearTypedPassword, publicKey]);
 
   return {
     password,
-    storedPassword,
     setPassword,
     rememberPassword,
     setRememberPassword,
-    persistAfterLogin,
-    forgetPassword,
+    legacyPassword,
+    savedState,
+    savedDetail,
+    credentialsFor,
+    afterLogin,
+    clearTypedPassword,
+    forgetSavedPassword,
   };
 }

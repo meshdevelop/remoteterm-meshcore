@@ -25,6 +25,7 @@ import { SettingsFanoutSection } from './settings/SettingsFanoutSection';
 import { SettingsDatabaseSection } from './settings/SettingsDatabaseSection';
 import { SettingsStatisticsSection } from './settings/SettingsStatisticsSection';
 import { SettingsAboutSection } from './settings/SettingsAboutSection';
+import { SettingsSessionsSection } from './settings/SettingsSessionsSection';
 import { FormSkeleton } from './LoadingSkeletons';
 import { useHealth } from '../stores/healthStore';
 
@@ -122,6 +123,7 @@ export function SettingsModal(props: SettingsModalProps) {
     fanout: false,
     database: false,
     statistics: false,
+    sessions: false,
     about: false,
   });
 
@@ -329,6 +331,15 @@ export function SettingsModal(props: SettingsModalProps) {
           {renderSectionHeader('statistics')}
           {isSectionVisible('statistics') && (
             <SettingsStatisticsSection className={sectionContentClass} />
+          )}
+        </section>
+      )}
+
+      {shouldRenderSection('sessions') && (
+        <section className={sectionWrapperClass}>
+          {renderSectionHeader('sessions')}
+          {isSectionVisible('sessions') && (
+            <SettingsSessionsSection className={sectionContentClass} />
           )}
         </section>
       )}

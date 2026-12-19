@@ -407,3 +407,44 @@ describe('fetchJson (via api methods)', () => {
     });
   });
 });
+
+describe('session expiry', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  function reply(status: number, body: unknown) {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status,
+      statusText: 'Unauthorized',
+      text: () => Promise.resolve(JSON.stringify(body)),
+    }) as unknown as typeof fetch;
+  }
+
+  it('asks for the login page when the session is gone', async () => {
+    const { AUTH_REQUIRED_EVENT } = await import('../api');
+    const listener = vi.fn();
+    window.addEventListener(AUTH_REQUIRED_EVENT, listener);
+    reply(401, { detail: 'Not logged in' });
+
+    await expect(api.getSettings()).rejects.toThrow('Not logged in');
+
+    window.removeEventListener(AUTH_REQUIRED_EVENT, listener);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores other 401s, such as a wrong login', async () => {
+    const { AUTH_REQUIRED_EVENT } = await import('../api');
+    const listener = vi.fn();
+    window.addEventListener(AUTH_REQUIRED_EVENT, listener);
+    reply(401, { detail: 'Wrong username or password' });
+
+    await expect(api.login('mesh', 'nope')).rejects.toThrow('Wrong username or password');
+
+    window.removeEventListener(AUTH_REQUIRED_EVENT, listener);
+    expect(listener).not.toHaveBeenCalled();
+  });
+});

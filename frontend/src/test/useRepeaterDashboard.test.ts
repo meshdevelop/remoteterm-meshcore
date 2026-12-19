@@ -21,6 +21,8 @@ vi.mock('../api', async (importOriginal) => ({
     repeaterOwnerInfo: vi.fn(),
     repeaterLppTelemetry: vi.fn(),
     repeaterRegions: vi.fn(),
+    repeaterFilter: vi.fn(),
+    repeaterFilterDetails: vi.fn(),
     sendRepeaterCommand: vi.fn(),
   },
 }));
@@ -72,14 +74,14 @@ describe('useRepeaterDashboard', () => {
     const { result } = renderHook(() => useRepeaterDashboard(repeaterConversation));
 
     await act(async () => {
-      await result.current.login('secret');
+      await result.current.login({ password: 'secret' });
     });
 
     expect(result.current.loggedIn).toBe(true);
     expect(result.current.loginError).toBe(null);
     expect(result.current.lastLoginAttempt?.heardBack).toBe(true);
     expect(result.current.lastLoginAttempt?.outcome).toBe('confirmed');
-    expect(mockApi.repeaterLogin).toHaveBeenCalledWith(REPEATER_KEY, 'secret');
+    expect(mockApi.repeaterLogin).toHaveBeenCalledWith(REPEATER_KEY, { password: 'secret' });
   });
 
   it('login sets error on failure', async () => {
@@ -92,7 +94,7 @@ describe('useRepeaterDashboard', () => {
     const { result } = renderHook(() => useRepeaterDashboard(repeaterConversation));
 
     await act(async () => {
-      await result.current.login('bad');
+      await result.current.login({ password: 'bad' });
     });
 
     expect(result.current.loggedIn).toBe(true);
@@ -117,7 +119,7 @@ describe('useRepeaterDashboard', () => {
       await result.current.loginAsGuest();
     });
 
-    expect(mockApi.repeaterLogin).toHaveBeenCalledWith(REPEATER_KEY, '');
+    expect(mockApi.repeaterLogin).toHaveBeenCalledWith(REPEATER_KEY, { password: '' });
     expect(result.current.loggedIn).toBe(true);
   });
 
@@ -127,7 +129,7 @@ describe('useRepeaterDashboard', () => {
     const { result } = renderHook(() => useRepeaterDashboard(repeaterConversation));
 
     await act(async () => {
-      await result.current.login('secret');
+      await result.current.login({ password: 'secret' });
     });
 
     expect(result.current.loggedIn).toBe(true);
@@ -375,6 +377,7 @@ describe('useRepeaterDashboard', () => {
       truncated: false,
       source: 'cli',
     });
+    mockApi.repeaterFilter.mockResolvedValueOnce({ supported: false, raw: {}, truncated: [] });
 
     const { result } = renderHook(() => useRepeaterDashboard(repeaterConversation));
 
@@ -391,6 +394,9 @@ describe('useRepeaterDashboard', () => {
     expect(mockApi.repeaterOwnerInfo).toHaveBeenCalledTimes(1);
     expect(mockApi.repeaterLppTelemetry).toHaveBeenCalledTimes(1);
     expect(mockApi.repeaterRegions).toHaveBeenCalledTimes(1);
+    expect(mockApi.repeaterFilter).toHaveBeenCalledTimes(1);
+    // Packet filter details stay on demand.
+    expect(mockApi.repeaterFilterDetails).not.toHaveBeenCalled();
   });
 
   it('refreshing neighbors fetches node info first', async () => {
@@ -473,7 +479,7 @@ describe('useRepeaterDashboard', () => {
     const firstMount = renderHook(() => useRepeaterDashboard(repeaterConversation));
 
     await act(async () => {
-      await firstMount.result.current.login('secret');
+      await firstMount.result.current.login({ password: 'secret' });
       await firstMount.result.current.refreshPane('status');
       await firstMount.result.current.sendConsoleCommand('ver');
     });
