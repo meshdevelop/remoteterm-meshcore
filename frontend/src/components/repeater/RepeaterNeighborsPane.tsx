@@ -1,7 +1,13 @@
 import { useMemo, useState, useCallback, lazy, Suspense } from 'react';
 import { cn } from '@/lib/utils';
 import { RepeaterPane, NotFetched, formatDuration } from './repeaterPaneShared';
-import { isValidLocation, calculateDistance, formatDistance } from '../../utils/pathUtils';
+import {
+  isValidLocation,
+  calculateDistance,
+  formatDistance,
+  mergeImportedRepeaterLocations,
+} from '../../utils/pathUtils';
+import { useImportedRepeaterLocations } from '../../hooks/useImportedRepeaterLocations';
 import { useDistanceUnit } from '../../contexts/DistanceUnitContext';
 import type {
   Contact,
@@ -80,6 +86,13 @@ export function NeighborsPane({
   repeaterName: string | null;
 }) {
   const { distanceUnit } = useDistanceUnit();
+  // Neighbors whose advert never reached us take name and location from the
+  // MeshCore map import (when it is on); a known contact's own data always wins.
+  const importedLocations = useImportedRepeaterLocations(data != null);
+  const lookupContacts = useMemo(
+    () => mergeImportedRepeaterLocations(contacts, importedLocations),
+    [contacts, importedLocations]
+  );
   const advertLat = repeaterContact?.lat ?? null;
   const advertLon = repeaterContact?.lon ?? null;
 
@@ -148,7 +161,10 @@ export function NeighborsPane({
     let anyDist = false;
 
     for (const n of data.neighbors) {
-      const contact = contacts.find((c) => c.public_key.startsWith(n.pubkey_prefix));
+      const prefix = n.pubkey_prefix.toLowerCase();
+      const contact = lookupContacts.find((c) => c.public_key.toLowerCase().startsWith(prefix));
+      // Name from the map import ends in "(map)"; the backend only resolves contacts.
+      const named = n.name ? n : { ...n, name: contact?.name ?? null };
       const nLat = contact?.lat ?? null;
       const nLon = contact?.lon ?? null;
 
@@ -162,10 +178,10 @@ export function NeighborsPane({
           anyDist = true;
         }
       }
-      list.push({ ...n, distance: dist, distanceKm: distKm });
+      list.push({ ...named, distance: dist, distanceKm: distKm });
 
       if (isValidLocation(nLat, nLon)) {
-        withCoords.push({ ...n, lat: nLat, lon: nLon });
+        withCoords.push({ ...named, lat: nLat, lon: nLon });
       }
     }
 
@@ -174,7 +190,14 @@ export function NeighborsPane({
       enriched: list,
       hasDistances: anyDist,
     };
-  }, [contacts, data, distanceUnit, hasValidRepeaterGps, positionSource.lat, positionSource.lon]);
+  }, [
+    lookupContacts,
+    data,
+    distanceUnit,
+    hasValidRepeaterGps,
+    positionSource.lat,
+    positionSource.lon,
+  ]);
 
   const sorted = useMemo(() => {
     const dir = sortDir === 'asc' ? 1 : -1;

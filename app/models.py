@@ -663,7 +663,8 @@ class RepeaterLanStatus(BaseModel):
     ip: str | None = Field(default=None, description="Repeater LAN address while connected")
     medium: str | None = Field(default=None, description='"wifi" or "ethernet" when known')
     started_by_us: bool = Field(
-        default=False, description="RemoteTerm started the portal and stops it when done"
+        default=False,
+        description="RemoteTerm started the portal (it is stopped when the session closes either way)",
     )
     detail: str | None = Field(
         default=None, description="Why the last connect failed or the session was dropped"

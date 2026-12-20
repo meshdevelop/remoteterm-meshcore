@@ -156,7 +156,7 @@ async def connect_repeater_lan(public_key: str) -> RepeaterLanStatus:
 
 @router.post("/{public_key}/repeater/lan/disconnect", response_model=RepeaterLanStatus)
 async def disconnect_repeater_lan(public_key: str) -> RepeaterLanStatus:
-    """Close the web config session; stops the portal if RemoteTerm started it."""
+    """Close the web config session and stop the portal (over LoRa)."""
     contact = await _resolve_contact_or_404(public_key)
     _require_repeater(contact)
     await repeater_lan.disconnect(contact)

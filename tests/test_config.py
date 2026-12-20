@@ -190,3 +190,15 @@ class TestMeshcoreLogFilters:
                 kept.append(record)
         assert len(kept) == 4  # two lines, the summary, and the later one
         assert kept[-1].getMessage() == "Serial Connection started"
+
+    def test_meshcore_lines_follow_the_configured_level(self):
+        import logging
+
+        from app.config import _MinLevel
+
+        info = self._record("TCP Connection started")
+        warning = self._record("something went wrong")
+        warning.levelno = logging.WARNING
+        assert not _MinLevel("WARNING").filter(info)
+        assert _MinLevel("WARNING").filter(warning)
+        assert _MinLevel("INFO").filter(info)

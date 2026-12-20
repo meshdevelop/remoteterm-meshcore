@@ -40,7 +40,7 @@ With all settings at their defaults the fork behaves like upstream, apart from i
 - **No automated radio traffic is added.** Item 1 only changes *when* the existing single auto-resend
   triggers; it never sends more than upstream does.
 - **No internet traffic enters the mesh.** Item 6 downloads repeater locations into the local database to help
-  the geofence and the route map. Nothing from it is transmitted.
+  the geofence, the route map and the Neighbors pane. Nothing from it is transmitted.
 - Filtered messages are not stored, broadcast, pushed or fanned out, but their raw packets stay in the packet
   feed, so nothing disappears without a trace.
 
@@ -180,6 +180,8 @@ radius of the geofence centre and on the radio's frequency. They are stored in a
   about six per hop, which would make the result random.
 - The route map shows them too: a contact without a heard location takes the map location, and map-only
   repeaters appear as `<name> (map)`. 1-byte paths resolve against heard contacts only.
+- The repeater dashboard's Neighbors pane uses them the same way: a neighbour whose advert never reached us
+  shows as `<name> (map)` with a distance, instead of a bare key prefix; a heard contact's own name and location win.
 
 **Where.** Settings → Radio, "Repeater Locations from the MeshCore Map" (checkbox, radius, "Import now", last
 import status). API: `POST /settings/map-import`, `GET /settings/map-import/locations`.
@@ -338,7 +340,7 @@ The repeater dashboard has a switch **Use LAN when the repeater has it**, off by
 a repeater can report a network link that RemoteTerm cannot reach.
 
 When it is on, RemoteTerm after each login asks the repeater over LoRa for `get link.status`, looks whether the portal
-already answers on that address (then it leaves it running afterwards), otherwise sends `start webconfig` (once more
+already answers on that address (then no start is needed), otherwise sends `start webconfig` (once more
 after 3 s if a stop is still finishing), checks that `http://<ip>/api/status` answers with this repeater's node id in
 LAN mode, and only then logs in with the admin password
 (the one of the last confirmed login, kept in memory, or the saved password). After that the CLI-based panes (Radio
@@ -350,7 +352,8 @@ without a usable CLI equivalent (a CLI reply is at most 160 characters) and stay
 `clock sync`, `get acl`, `log` and `start ota`, which the portal refuses. Any failure falls back to LoRa.
 
 The session is closed on logout, on leaving the dashboard or closing the page, and after 20 minutes without use.
-`stop webconfig` is sent only when RemoteTerm started the portal. Typing `start ota` in the console (it needs port 80,
+`stop webconfig` is then sent over LoRa, also when the portal was already running (with the switch on, RemoteTerm
+manages the portal; a portal page open in a browser stops with it). Typing `start ota` in the console (it needs port 80,
 which the portal holds) closes the session, sends `stop webconfig` over LoRa (also when the portal was already running:
 you asked for OTA) and waits up to 5 s until the portal no longer answers; only then `start ota` goes out. If the stop
 got lost or the portal keeps answering, the console says so and `start ota` is not sent. Typing `stop webconfig` closes

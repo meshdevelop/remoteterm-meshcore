@@ -69,6 +69,7 @@ vi.mock('../api', () => ({
       .mockResolvedValue({ saved: false, usable: false, detail: null }),
     deleteServerPassword: vi.fn().mockResolvedValue({ saved: false, usable: false, detail: null }),
     setContactRoutingOverride: vi.fn().mockResolvedValue({ status: 'ok' }),
+    getMapRepeaterLocations: vi.fn().mockResolvedValue([]),
     getRepeaterLan: vi.fn(),
     setRepeaterLan: vi.fn(),
     connectRepeaterLan: vi.fn(),
@@ -389,6 +390,17 @@ describe('RepeaterDashboard', () => {
 
     expect(screen.getByPlaceholderText('Repeater password...')).toHaveValue('');
     expect(localStorage.getItem(storageKey)).toBe(null);
+  });
+
+  it('shows no login banner for a dashboard reopened after a page reload', () => {
+    // A reload restores "logged in" but no attempt for this view.
+    mockHook.loggedIn = true;
+    mockHook.lastLoginAttempt = null;
+
+    render(<RepeaterDashboard {...defaultProps} />);
+
+    expect(screen.queryByText(/No server login attempt/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Re-enter Password')).not.toBeInTheDocument();
   });
 
   it('shows pane error when fetch fails', () => {
