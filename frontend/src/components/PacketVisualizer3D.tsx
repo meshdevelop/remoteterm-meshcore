@@ -48,6 +48,7 @@ export function PacketVisualizer3D({
     savedSettings.particleSpeedMultiplier
   );
   const [showControls, setShowControls] = useState(savedSettings.showControls);
+  const [showLegend, setShowLegend] = useState(savedSettings.showLegend);
   const [autoOrbit, setAutoOrbit] = useState(savedSettings.autoOrbit);
   const [pruneStaleNodes, setPruneStaleNodes] = useState(savedSettings.pruneStaleNodes);
   const [pruneStaleMinutes, setPruneStaleMinutes] = useState(savedSettings.pruneStaleMinutes);
@@ -71,6 +72,7 @@ export function PacketVisualizer3D({
       showFilterShield,
       autoOrbit,
       showControls,
+      showLegend,
     });
   }, [
     showAmbiguousPaths,
@@ -87,6 +89,7 @@ export function PacketVisualizer3D({
     showFilterShield,
     autoOrbit,
     showControls,
+    showLegend,
   ]);
 
   useEffect(() => {
@@ -154,6 +157,8 @@ export function PacketVisualizer3D({
       <VisualizerControls
         showControls={showControls}
         setShowControls={setShowControls}
+        showLegend={showLegend}
+        setShowLegend={setShowLegend}
         fullScreen={fullScreen}
         onFullScreenChange={onFullScreenChange}
         showAmbiguousPaths={showAmbiguousPaths}

@@ -14,6 +14,8 @@ export interface VisualizerSettings {
   pruneStaleMinutes: number;
   autoOrbit: boolean;
   showControls: boolean;
+  /** Legend (bottom left), independent of the controls */
+  showLegend: boolean;
   hidePacketFeed: boolean;
   showFilterShield: boolean;
 }
@@ -32,6 +34,7 @@ const VISUALIZER_DEFAULTS: VisualizerSettings = {
   pruneStaleMinutes: 5,
   autoOrbit: false,
   showControls: true,
+  showLegend: true,
   hidePacketFeed: false,
   showFilterShield: true,
 };
@@ -90,6 +93,8 @@ export function getVisualizerSettings(): VisualizerSettings {
         typeof parsed.showControls === 'boolean'
           ? parsed.showControls
           : VISUALIZER_DEFAULTS.showControls,
+      showLegend:
+        typeof parsed.showLegend === 'boolean' ? parsed.showLegend : VISUALIZER_DEFAULTS.showLegend,
       hidePacketFeed:
         typeof parsed.hidePacketFeed === 'boolean'
           ? parsed.hidePacketFeed

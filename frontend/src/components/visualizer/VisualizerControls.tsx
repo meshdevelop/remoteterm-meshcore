@@ -6,6 +6,8 @@ import { NODE_LEGEND_ITEMS, prefersReducedMotion } from './shared';
 interface VisualizerControlsProps {
   showControls: boolean;
   setShowControls: (value: boolean) => void;
+  showLegend: boolean;
+  setShowLegend: (value: boolean) => void;
   fullScreen?: boolean;
   onFullScreenChange?: (fullScreen: boolean) => void;
   showAmbiguousPaths: boolean;
@@ -45,6 +47,8 @@ interface VisualizerControlsProps {
 export function VisualizerControls({
   showControls,
   setShowControls,
+  showLegend,
+  setShowLegend,
   fullScreen,
   onFullScreenChange,
   showAmbiguousPaths,
@@ -94,7 +98,7 @@ export function VisualizerControls({
 
   return (
     <>
-      {showControls && (
+      {showLegend && (
         <div className="absolute bottom-4 left-4 bg-background/80 backdrop-blur-sm rounded-lg p-3 text-xs border border-border z-10">
           <div className="flex gap-6">
             <div className="flex flex-col gap-1.5">
@@ -155,7 +159,7 @@ export function VisualizerControls({
                 checked={showControls}
                 onCheckedChange={(c) => setShowControls(c === true)}
               />
-              <span title="Toggle legends and controls visibility">Show controls</span>
+              <span title="Toggle controls visibility">Show controls</span>
             </label>
             {onFullScreenChange && (
               <label className="flex items-center gap-2 cursor-pointer">
@@ -166,6 +170,10 @@ export function VisualizerControls({
                 <span title="Show or hide the packet feed sidebar">Show packet feed sidebar</span>
               </label>
             )}
+            <label className="flex items-center gap-2 cursor-pointer">
+              <Checkbox checked={showLegend} onCheckedChange={(c) => setShowLegend(c === true)} />
+              <span title="Show or hide the legend (bottom left)">Show legend</span>
+            </label>
           </div>
           {showControls && (
             <>
