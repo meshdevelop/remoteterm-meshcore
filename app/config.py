@@ -132,6 +132,22 @@ def clear_recent_log_lines() -> None:
     _recent_log_handler.clear()
 
 
+class _MinLevel(logging.Filter):
+    """Drop records below ``MESHCORE_LOG_LEVEL``.
+
+    The meshcore library sets its own logger to INFO each time a ``MeshCore``
+    instance is created (every connect), so the logger level alone can't hold
+    the configured level; a filter applies whatever level the library sets.
+    """
+
+    def __init__(self, level: str) -> None:
+        super().__init__()
+        self._level = logging.getLevelName(level)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno >= self._level
+
+
 class _DropDeliberateHints(logging.Filter):
     """Drop library hints about calls RemoteTerm makes on purpose.
 
@@ -259,6 +275,8 @@ def setup_logging() -> None:
     # Squelch repeated messages from the meshcore library (e.g. rapid-fire
     # "Serial Connection started" when the port is contended).
     meshcore_logger = logging.getLogger("meshcore")
-    # Hints first, so a dropped hint never counts as a repeat.
+    # Level first, then hints, so neither a hidden line nor a dropped hint
+    # counts as a repeat.
+    meshcore_logger.addFilter(_MinLevel(settings.log_level))
     meshcore_logger.addFilter(_DropDeliberateHints())
     meshcore_logger.addFilter(_RepeatSquelch())
