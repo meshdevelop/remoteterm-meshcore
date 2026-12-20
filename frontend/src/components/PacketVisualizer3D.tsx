@@ -8,6 +8,7 @@ import { VisualizerTooltip } from './visualizer/VisualizerTooltip';
 import { prefersReducedMotion } from './visualizer/shared';
 import { useVisualizerData3D } from './visualizer/useVisualizerData3D';
 import { useVisualizer3DScene } from './visualizer/useVisualizer3DScene';
+import { useImportedRepeaterLocations } from '../hooks/useImportedRepeaterLocations';
 
 interface PacketVisualizer3DProps {
   packets: RawPacket[];
@@ -115,12 +116,16 @@ export function PacketVisualizer3D({
     };
   }, [contacts.length]);
 
+  // Names for hops no contact matches; empty while the map import is off.
+  const mapRepeaters = useImportedRepeaterLocations(true);
+
   const data = useVisualizerData3D({
     packets,
     historical,
     contacts,
     config,
     repeaterAdvertPaths,
+    mapRepeaters,
     showAmbiguousPaths,
     showAmbiguousNodes,
     useAdvertPathHints,

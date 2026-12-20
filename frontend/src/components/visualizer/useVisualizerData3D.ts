@@ -26,6 +26,7 @@ import {
 import {
   type Contact,
   type ContactAdvertPathSummary,
+  type MapRepeaterLocation,
   type RadioConfig,
   type RawPacket,
 } from '../../types';
@@ -48,6 +49,8 @@ export interface UseVisualizerData3DOptions {
   contacts: Contact[];
   config: RadioConfig | null;
   repeaterAdvertPaths: ContactAdvertPathSummary[];
+  /** Imported MeshCore map repeaters, for naming hops no contact matches */
+  mapRepeaters?: MapRepeaterLocation[];
   showAmbiguousPaths: boolean;
   showAmbiguousNodes: boolean;
   useAdvertPathHints: boolean;
@@ -110,6 +113,7 @@ export function useVisualizerData3D({
   contacts,
   config,
   repeaterAdvertPaths,
+  mapRepeaters,
   showAmbiguousPaths,
   showAmbiguousNodes,
   useAdvertPathHints,
@@ -148,8 +152,16 @@ export function useVisualizerData3D({
         repeaterAdvertPaths,
         splitAmbiguousByTraffic,
         useAdvertPathHints,
+        mapRepeaters,
       }),
-    [contacts, config, repeaterAdvertPaths, splitAmbiguousByTraffic, useAdvertPathHints]
+    [
+      contacts,
+      config,
+      repeaterAdvertPaths,
+      splitAmbiguousByTraffic,
+      useAdvertPathHints,
+      mapRepeaters,
+    ]
   );
 
   useEffect(() => {

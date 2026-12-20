@@ -312,6 +312,7 @@ Radio health follows the same rule. `stores/healthStore.ts` holds it, and `Statu
 - `PacketVisualizer3D.tsx` is now a thin composition shell over visualizer-specific hooks/components in `components/visualizer/`.
 - `PacketVisualizer3D` uses persistent Three.js geometries for links/highlights/particles and updates typed-array buffers in-place per frame.
 - Packet repeat aggregation keys prefer decoder `messageHash` (path-insensitive), with hash fallback for malformed packets.
+- Path hops (2/3-byte) that match no contact are named from the MeshCore map import (`PacketNetworkContext.mapIndex`): one map match → `<name> (map)`; several → the one nearest the neighbouring hop's (or our own) location if ≤80 km and ≥2× nearer than the rest → `<name>? (map)`; otherwise the ID stays. Contacts always win; 1-byte hops never use the map.
 - Raw-packet decoding in `RawPacketList.tsx` and `visualizerUtils.ts` relies on the multibyte-aware decoder fork; keep frontend packet parsing aligned with backend `path_utils.py`.
 - Raw packet events carry both:
   - `id`: backend storage row identity (payload-level dedup)

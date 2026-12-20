@@ -10,7 +10,7 @@ import {
   snapshotNeighborIds,
 } from '../networkGraph/packetNetworkGraph';
 import { buildLinkKey } from '../utils/visualizerUtils';
-import type { Contact, RadioConfig, RawPacket } from '../types';
+import type { Contact, MapRepeaterLocation, RadioConfig, RawPacket } from '../types';
 import { CONTACT_TYPE_REPEATER } from '../types';
 
 const { packetFixtures } = vi.hoisted(() => ({
@@ -400,5 +400,136 @@ describe('packetNetworkGraph', () => {
     expect(collapsed.links.has('323232323232->aaaaaaaaaaaa')).toBe(true);
     expect(separated.renderedNodeIds.has('?32')).toBe(true);
     expect(separated.links.has('?32->aaaaaaaaaaaa')).toBe(true);
+  });
+
+  describe('map-import names for unknown hops', () => {
+    const selfKey = 'ffffffffffff0000000000000000000000000000000000000000000000000000';
+    // Ten Boer-ish self position; hop locations around Groningen.
+    const config = { ...createConfig(selfKey), lat: 53.27, lon: 6.69 };
+
+    function mapRepeater(key: string, name: string, lat: number, lon: number): MapRepeaterLocation {
+      return { public_key: key.padEnd(64, '0'), name, type: 2, lat, lon, updated_at: null };
+    }
+
+    function ingestAdvertVia(
+      fixture: string,
+      pathBytes: string[],
+      contacts: Contact[],
+      mapRepeaters: MapRepeaterLocation[]
+    ) {
+      packetFixtures.set(fixture, {
+        payloadType: PayloadType.Advert,
+        messageHash: fixture,
+        pathBytes,
+        srcHash: null,
+        dstHash: null,
+        advertPubkey: 'abcdefabcdef'.padEnd(64, '0'),
+        groupTextSender: null,
+        anonRequestPubkey: null,
+      });
+      const context = buildPacketNetworkContext({
+        contacts,
+        config,
+        repeaterAdvertPaths: [],
+        splitAmbiguousByTraffic: false,
+        useAdvertPathHints: false,
+        mapRepeaters,
+      });
+      const state = createPacketNetworkState('Me');
+      const result = ingestPacketIntoPacketNetwork(state, context, createPacket(fixture));
+      const names = (result?.canonicalPath ?? []).map((id) => state.nodes.get(id)?.name);
+      return { names };
+    }
+
+    it('names a 2-byte hop from the only matching map repeater', () => {
+      const { names } = ingestAdvertVia(
+        'map-single',
+        ['c6b3'],
+        [],
+        [mapRepeater('c6b3ffe3', 'WB XiaoS3 Repeater', 53.32, 6.86)]
+      );
+      expect(names).toContain('WB XiaoS3 Repeater (map)');
+    });
+
+    it('prefers a heard contact over the map', () => {
+      const contact = {
+        ...createContact('c6b3aaaaaaaa'.padEnd(64, '0'), 'Heard Repeater', CONTACT_TYPE_REPEATER),
+        lat: 53.3,
+        lon: 6.8,
+      };
+      const { names } = ingestAdvertVia(
+        'map-contact-wins',
+        ['c6b3'],
+        [contact],
+        [mapRepeater('c6b3ffe3', 'Map Repeater', 53.32, 6.86)]
+      );
+      expect(names).toContain('Heard Repeater');
+      expect(names.some((n) => n?.includes('(map)'))).toBe(false);
+    });
+
+    it('leaves 1-byte hops alone', () => {
+      const { names } = ingestAdvertVia(
+        'map-one-byte',
+        ['c6'],
+        [],
+        [mapRepeater('c6b3ffe3', 'Map Repeater', 53.32, 6.86)]
+      );
+      expect(names.some((n) => n?.includes('(map)'))).toBe(false);
+    });
+
+    it('picks the clearly nearest of several, marked with a question mark', () => {
+      // Last hop before us: reference is our own radio position.
+      const { names } = ingestAdvertVia(
+        'map-nearest',
+        ['77aa'],
+        [],
+        [
+          mapRepeater('77aa1111', 'Near', 53.3, 6.75), // ~5 km
+          mapRepeater('77aa2222', 'Far', 52.37, 4.9), // Amsterdam, ~150 km
+        ]
+      );
+      expect(names).toContain('Near? (map)');
+    });
+
+    it('uses the previous hop as reference when it is known', () => {
+      const previous = {
+        ...createContact('1234aaaaaaaa'.padEnd(64, '0'), 'Prev', CONTACT_TYPE_REPEATER),
+        lat: 52.37,
+        lon: 4.9, // Amsterdam
+      };
+      const { names } = ingestAdvertVia(
+        'map-prev-reference',
+        ['1234', '77aa'],
+        [previous],
+        [
+          mapRepeater('77aa1111', 'Groningen', 53.3, 6.75),
+          mapRepeater('77aa2222', 'Amsterdam', 52.38, 4.91),
+        ]
+      );
+      expect(names).toContain('Amsterdam? (map)');
+    });
+
+    it('keeps the ID when candidates are about equally far', () => {
+      const { names } = ingestAdvertVia(
+        'map-tie',
+        ['77aa'],
+        [],
+        [mapRepeater('77aa1111', 'East', 53.27, 6.8), mapRepeater('77aa2222', 'West', 53.27, 6.58)]
+      );
+      expect(names.some((n) => n?.includes('(map)'))).toBe(false);
+    });
+
+    it('keeps the ID when the nearest candidate is more than 80 km away', () => {
+      const { names } = ingestAdvertVia(
+        'map-too-far',
+        ['77aa'],
+        [],
+        [
+          mapRepeater('77aa1111', 'Amsterdam', 52.37, 4.9), // ~150 km
+          mapRepeater('77aa2222', 'Maastricht', 50.85, 5.69), // ~280 km
+        ]
+      );
+      expect(names.some((n) => n?.includes('(map)'))).toBe(false);
+    });
   });
 });
