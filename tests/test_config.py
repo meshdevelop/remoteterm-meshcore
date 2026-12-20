@@ -147,11 +147,12 @@ class TestMeshcoreLogFilters:
             self._record("*** please consider using req_status_sync instead of send_statusreq")
         )
 
-    def test_serial_hint_only_for_connection_started(self):
+    def test_serial_hint_only_for_serial_bursts(self):
         from app.config import _RepeatSquelch
 
         for msg, expect_hint in (
             ("Serial Connection started", True),
+            ("TCP Connection started", False),
             ("some other repeated message", False),
         ):
             squelch = _RepeatSquelch()
@@ -161,3 +162,31 @@ class TestMeshcoreLogFilters:
             assert "repeated 3 times" in summary
             assert ("serial port contention" in summary) is expect_hint
             assert len(kept) == 3  # first two, then the summary; the 4th is suppressed
+
+    def test_repeats_far_apart_are_separate_events(self):
+        """TCP reconnects at 14:51, 17:23 and 17:28 are not a burst."""
+        from app.config import _RepeatSquelch
+
+        squelch = _RepeatSquelch()
+        kept = []
+        for minutes in (0, 152, 157):
+            record = self._record("TCP Connection started")
+            record.created = 1_000_000 + minutes * 60
+            if squelch.filter(record):
+                kept.append(record)
+        assert [r.getMessage() for r in kept] == ["TCP Connection started"] * 3
+        assert all(r.levelname == "INFO" for r in kept)
+
+    def test_burst_ends_after_a_quiet_minute(self):
+        from app.config import _RepeatSquelch
+
+        squelch = _RepeatSquelch()
+        times = [0, 5, 10, 15, 100]  # a burst of four, then the same line later
+        kept = []
+        for t in times:
+            record = self._record("Serial Connection started")
+            record.created = 1_000_000 + t
+            if squelch.filter(record):
+                kept.append(record)
+        assert len(kept) == 4  # two lines, the summary, and the later one
+        assert kept[-1].getMessage() == "Serial Connection started"

@@ -154,35 +154,42 @@ class _RepeatSquelch(logging.Filter):
     Attached to the ``meshcore`` library logger to catch its repeated
     "Serial Connection started" lines that flood the log when another
     process holds the serial port. Only those get the serial-port hint;
-    any other repeated message just says how often it repeated.
+    any other burst just says how often it repeated.
+
+    A repeat counts only when it follows the previous identical line within
+    ``window_seconds``: the same line hours later (a TCP reconnect now and
+    then) is a new event and is logged as usual.
     """
 
-    def __init__(self, threshold: int = 3) -> None:
+    def __init__(self, threshold: int = 3, window_seconds: float = 60.0) -> None:
         super().__init__()
         self._last_msg: str | None = None
+        self._last_at: float = 0.0
         self._repeat_count: int = 0
         self._threshold = threshold
+        self._window = window_seconds
 
     def filter(self, record: logging.LogRecord) -> bool:
         msg = record.getMessage()
-        if msg == self._last_msg:
-            self._repeat_count += 1
-            if self._repeat_count == self._threshold:
-                record.msg = (
-                    "%s (repeated %d times — possible serial port contention from another process)"
-                    if "Connection started" in msg
-                    else "%s (repeated %d times)"
-                )
-                record.args = (msg, self._repeat_count)
-                record.levelno = logging.WARNING
-                record.levelname = "WARNING"
-                return True
-            # Suppress further repeats beyond the threshold
-            return self._repeat_count < self._threshold
-        else:
-            self._last_msg = msg
+        burst = msg == self._last_msg and record.created - self._last_at <= self._window
+        self._last_msg = msg
+        self._last_at = record.created
+        if not burst:
             self._repeat_count = 1
             return True
+        self._repeat_count += 1
+        if self._repeat_count == self._threshold:
+            record.msg = (
+                "%s (repeated %d times — possible serial port contention from another process)"
+                if msg.startswith("Serial Connection started")
+                else "%s (repeated %d times)"
+            )
+            record.args = (msg, self._repeat_count)
+            record.levelno = logging.WARNING
+            record.levelname = "WARNING"
+            return True
+        # Suppress further repeats beyond the threshold while the burst lasts
+        return self._repeat_count < self._threshold
 
 
 def setup_logging() -> None:
