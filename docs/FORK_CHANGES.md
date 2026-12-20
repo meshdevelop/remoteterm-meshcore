@@ -338,7 +338,7 @@ The repeater dashboard has a switch **Use LAN when the repeater has it**, off by
 a repeater can report a network link that RemoteTerm cannot reach.
 
 When it is on, RemoteTerm after each login asks the repeater over LoRa for `get link.status`, looks whether the portal
-already answers on that address (then it leaves it running afterwards), otherwise sends `start webconfig` (once more
+already answers on that address (then no start is needed), otherwise sends `start webconfig` (once more
 after 3 s if a stop is still finishing), checks that `http://<ip>/api/status` answers with this repeater's node id in
 LAN mode, and only then logs in with the admin password
 (the one of the last confirmed login, kept in memory, or the saved password). After that the CLI-based panes (Radio
@@ -350,7 +350,8 @@ without a usable CLI equivalent (a CLI reply is at most 160 characters) and stay
 `clock sync`, `get acl`, `log` and `start ota`, which the portal refuses. Any failure falls back to LoRa.
 
 The session is closed on logout, on leaving the dashboard or closing the page, and after 20 minutes without use.
-`stop webconfig` is sent only when RemoteTerm started the portal. Typing `start ota` in the console (it needs port 80,
+`stop webconfig` is then sent over LoRa, also when the portal was already running (with the switch on, RemoteTerm
+manages the portal; a portal page open in a browser stops with it). Typing `start ota` in the console (it needs port 80,
 which the portal holds) closes the session, sends `stop webconfig` over LoRa (also when the portal was already running:
 you asked for OTA) and waits up to 5 s until the portal no longer answers; only then `start ota` goes out. If the stop
 got lost or the portal keeps answering, the console says so and `start ota` is not sent. Typing `stop webconfig` closes

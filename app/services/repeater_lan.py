@@ -15,7 +15,9 @@ remote repeater can report a link RemoteTerm cannot reach), RemoteTerm:
 
 Anything that fails falls back to LoRa for that batch. The session is closed when
 the dashboard is left or logged out, and after ``IDLE_TIMEOUT_S`` without use; the
-portal is stopped again (over LoRa) only when RemoteTerm started it.
+portal is stopped again (over LoRa), also when it was already running: with LAN
+access switched on, RemoteTerm manages the portal (an open portal page in a
+browser goes with it).
 
 The admin password used for the LAN login is the one of the last confirmed repeater
 login, kept in memory only (``PASSWORD_TTL_S``), or else the saved password.
@@ -401,8 +403,7 @@ async def run_commands(contact: Contact, commands: list[str]) -> list[str] | Non
             )
             _details[session.public_key] = f"LAN connection lost ({message}); using LoRa"
             _sessions.pop(session.public_key, None)
-            if session.started_by_us:
-                asyncio.create_task(_stop_over_lora(contact))
+            asyncio.create_task(_stop_over_lora(contact))
             return None
         session.last_used = time.monotonic()
     if len(replies) != len(commands):
@@ -570,7 +571,10 @@ async def _start_portal(contact: Contact, batch_cli_fetch: Any) -> tuple[str, st
 
 
 async def disconnect(contact: Contact, *, stop_portal: bool = True) -> None:
-    """Log out and, when RemoteTerm started it, stop the portal again (over LoRa)."""
+    """Log out and stop the portal again (over LoRa), whoever started it.
+
+    ``stop_portal=False`` only when the user's own command already stops it.
+    """
     key = contact.public_key.lower()
     session = _sessions.pop(key, None)
     _details.pop(key, None)
@@ -583,7 +587,7 @@ async def disconnect(contact: Contact, *, stop_portal: bool = True) -> None:
         except httpx.HTTPError:
             pass
     logger.info("LAN session to repeater %s closed", key[:12])
-    if session.started_by_us and stop_portal:
+    if stop_portal:
         await _stop_over_lora(contact)
 
 

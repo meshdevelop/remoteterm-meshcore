@@ -251,17 +251,18 @@ class TestConnect:
         assert sent == ["get link.status", "start webconfig", "stop webconfig"]
 
     @pytest.mark.asyncio
-    async def test_already_running_is_left_running(self, portal):
+    async def test_already_running_is_used_and_stopped_on_close(self, portal):
+        """A running portal needs no start, and is stopped on close all the same:
+        RemoteTerm may have started it before a restart and lost track of that."""
         portal.running = True
         repeater_lan.remember_password(KEY, PASSWORD)
-        fake, sent = _lora({"get link.status": LINK_OK})
+        fake, sent = _lora({"get link.status": LINK_OK, "stop webconfig": "OK"})
         with patch("app.routers.server_control.batch_cli_fetch", fake):
             session = await repeater_lan.connect(_contact())
             assert session.started_by_us is False
             await repeater_lan.disconnect(_contact())
-        assert sent == ["get link.status"]  # no start: it answered already
+        assert sent == ["get link.status", "stop webconfig"]  # no start, but a stop
         assert portal.logged_out
-        assert "stop webconfig" not in sent
         assert repeater_lan.get_session(KEY) is None
 
     @pytest.mark.asyncio
