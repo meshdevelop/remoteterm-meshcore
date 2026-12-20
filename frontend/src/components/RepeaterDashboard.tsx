@@ -370,15 +370,19 @@ export function RepeaterDashboard({
           />
         ) : (
           <div className="space-y-4">
-            <ServerLoginStatusBanner
-              attempt={lastLoginAttempt}
-              loading={loginLoading}
-              canRetryPassword={password.trim().length > 0 || savedState === 'saved'}
-              onRetryPassword={() => handleRepeaterLogin(password)}
-              onRetryBlank={handleRepeaterGuestLogin}
-              onReenterPassword={handleReenterPassword}
-              blankRetryLabel="Retry Existing-Access Login"
-            />
+            {/* No attempt in this view means the dashboard was reopened after a page
+                reload (the login is remembered, the attempt isn't): nothing to report. */}
+            {lastLoginAttempt && (
+              <ServerLoginStatusBanner
+                attempt={lastLoginAttempt}
+                loading={loginLoading}
+                canRetryPassword={password.trim().length > 0 || savedState === 'saved'}
+                onRetryPassword={() => handleRepeaterLogin(password)}
+                onRetryBlank={handleRepeaterGuestLogin}
+                onReenterPassword={handleReenterPassword}
+                blankRetryLabel="Retry Existing-Access Login"
+              />
+            )}
             <RepeaterLanBar lan={lan} />
             {/* Top row: Telemetry + Radio Settings | Node Info + Neighbors */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-stretch">

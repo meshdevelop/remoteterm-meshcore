@@ -391,6 +391,17 @@ describe('RepeaterDashboard', () => {
     expect(localStorage.getItem(storageKey)).toBe(null);
   });
 
+  it('shows no login banner for a dashboard reopened after a page reload', () => {
+    // A reload restores "logged in" but no attempt for this view.
+    mockHook.loggedIn = true;
+    mockHook.lastLoginAttempt = null;
+
+    render(<RepeaterDashboard {...defaultProps} />);
+
+    expect(screen.queryByText(/No server login attempt/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Re-enter Password')).not.toBeInTheDocument();
+  });
+
   it('shows pane error when fetch fails', () => {
     mockHook.loggedIn = true;
     mockHook.paneStates.status = { loading: false, attempt: 3, error: 'Timeout' };
