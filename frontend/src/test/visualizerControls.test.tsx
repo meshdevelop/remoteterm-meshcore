@@ -1,16 +1,20 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { VisualizerControls } from '../components/visualizer/VisualizerControls';
 
 function renderControls(
   historical = false,
   showFilterShield = true,
-  setShowFilterShield = vi.fn()
+  setShowFilterShield = vi.fn(),
+  overrides: Partial<ComponentProps<typeof VisualizerControls>> = {}
 ) {
   return render(
     <VisualizerControls
       showControls
       setShowControls={vi.fn()}
+      showLegend
+      setShowLegend={vi.fn()}
       showAmbiguousPaths={false}
       setShowAmbiguousPaths={vi.fn()}
       showAmbiguousNodes={false}
@@ -42,6 +46,7 @@ function renderControls(
       onExpandContract={vi.fn()}
       onClearAndReset={vi.fn()}
       historical={historical}
+      {...overrides}
     />
   );
 }
@@ -95,5 +100,23 @@ describe('VisualizerControls', () => {
     renderControls(false, false);
     expect(screen.queryByText('Shield')).not.toBeInTheDocument();
     expect(screen.getByText('Show filter shield')).toBeInTheDocument();
+  });
+
+  it('shows the legend without the controls, and hides it on its own', () => {
+    const setShowLegend = vi.fn();
+    const { rerender } = renderControls(false, true, vi.fn(), {
+      showControls: false,
+      setShowLegend,
+    });
+    expect(screen.getByText('Packets')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Ack/echo listen window:')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show legend' }));
+    expect(setShowLegend).toHaveBeenCalledWith(false);
+
+    rerender(<></>);
+    renderControls(false, true, vi.fn(), { showLegend: false });
+    expect(screen.queryByText('Packets')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Ack/echo listen window:')).toBeInTheDocument();
   });
 });

@@ -30,6 +30,7 @@ pull requests, each section below is written so it can be used as the body of an
 | 15 | Service worker only while web push is in use | always on | [→](#15-service-worker-only-for-web-push) |
 | 16 | LNA status in Radio Settings and next to the noise floor | boards with a switchable LNA | [→](#16-lna-status) |
 | 17 | Repeater CLI over the LAN (web config portal) instead of LoRa | off, per repeater | [→](#17-repeater-cli-over-the-lan) |
+| 18 | Visualizer legend as its own option | on | [→](#18-visualizer-legend-option) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from items 9 (restart behaviour), 10,
@@ -360,6 +361,14 @@ got lost or the portal keeps answering, the console says so and `start ota` is n
 the session too. The dashboard then stays on LoRa until **Connect** is clicked. Notes: the portal has one login at a time, so a
 browser on the portal page gets logged out (RemoteTerm logs in again when it is the one thrown out); the traffic is
 plain HTTP, so only private addresses are used. **Migration.** `_083`.
+
+
+## 18. Visualizer legend option
+
+The mesh visualizer showed its legend (packet types, node types, filter shield; bottom left) only while
+**Show controls** was ticked, so hiding the controls also hid the legend. A separate **Show legend** checkbox,
+below "Show packet feed sidebar" in the always-visible box, now switches the legend on its own; it is remembered
+per browser with the other visualizer settings (default on).
 
 ---
 
