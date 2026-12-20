@@ -58,6 +58,7 @@ interface ConversationPaneProps {
   /** Read boundary to summarize unreads from, or null when no summary applies. */
   unreadSummaryAfter?: number | null;
   reachEnabled?: boolean;
+  roomKeepaliveMinutes?: number;
   onNavigateToUnread?: (messageId: number) => void;
   targetMessageId: number | null;
   hasNewerMessages: boolean;
@@ -148,6 +149,7 @@ export function ConversationPane({
   unreadMarkerMessageId,
   unreadSummaryAfter = null,
   reachEnabled = false,
+  roomKeepaliveMinutes = 0,
   onNavigateToUnread,
   targetMessageId,
   hasNewerMessages,
@@ -364,7 +366,8 @@ export function ConversationPane({
       )}
       {activeConversation.type === 'channel' && unreadSummaryAfter !== null && (
         <ChannelUnreadSummaryBanner
-          key={activeConversation.id}
+          // Prefixed: MessageList below is a sibling keyed on the same id.
+          key={`unread-summary-${activeConversation.id}`}
           channelKey={activeConversation.id}
           after={unreadSummaryAfter}
         />
@@ -376,6 +379,7 @@ export function ConversationPane({
             key={`room-${activeContact.public_key}`}
             contact={activeContact}
             lastPostAt={lastRoomPostAt}
+            keepaliveMinutes={roomKeepaliveMinutes}
             toolbarTarget={roomToolbarEl}
             onAuthenticatedChange={setRoomAuthenticated}
           />

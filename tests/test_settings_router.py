@@ -517,3 +517,19 @@ class TestAutoResendIgnoreRepeaters:
         with pytest.raises(HTTPException) as exc_info:
             await update_settings(AppSettingsUpdate(auto_resend_ignore_repeaters=[bad]))
         assert exc_info.value.status_code == 400
+
+
+class TestRoomKeepaliveMinutes:
+    @pytest.mark.asyncio
+    async def test_is_off_by_default_and_round_trips(self, test_db):
+        assert (await AppSettingsRepository.get()).room_keepalive_minutes == 0
+        for minutes in (30, 0):
+            result = await update_settings(AppSettingsUpdate(room_keepalive_minutes=minutes))
+            assert result.room_keepalive_minutes == minutes
+
+    def test_rejects_intervals_that_would_flood_the_mesh(self):
+        from pydantic import ValidationError
+
+        for bad in (-1, 1, 14, 1441):
+            with pytest.raises(ValidationError):
+                AppSettingsUpdate(room_keepalive_minutes=bad)

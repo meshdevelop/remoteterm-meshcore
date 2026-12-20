@@ -70,6 +70,7 @@ class SettingsUpdate(TypedDict, total=False):
     map_import_radius_km: float | None
     map_import_last_at: int | None
     map_import_count: int | None
+    room_keepalive_minutes: int | None
     reach_analyzer: bool | None
     reach_corescope_url: str | None
     llm_provider: str | None
@@ -176,6 +177,7 @@ class AppSettingsRepository:
             map_import_radius_km=_number_column(row, "map_import_radius_km", float, 300.0),
             map_import_last_at=_number_column(row, "map_import_last_at", int, None),
             map_import_count=_number_column(row, "map_import_count", int, 0),
+            room_keepalive_minutes=_column(row, "room_keepalive_minutes") or 0,
         )
 
     @staticmethod

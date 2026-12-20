@@ -66,13 +66,15 @@ def check_basic_credentials(authorization: str | None, username: str, password: 
     if not sep:
         return False
 
-    return secrets.compare_digest(given_user, username) and secrets.compare_digest(
-        given_password, password
-    )
+    return check_login(given_user, given_password, username, password)
 
 
 def check_login(given_user: str, given_password: str, username: str, password: str) -> bool:
-    """Constant-time check of login form credentials."""
+    """Constant-time check of credentials (login form and Basic auth).
+
+    compare_digest raises TypeError on non-ASCII str, so it compares UTF-8 bytes,
+    and both are evaluated so timing doesn't reveal whether the username matched.
+    """
     user_ok = secrets.compare_digest(given_user.encode("utf-8"), username.encode("utf-8"))
     password_ok = secrets.compare_digest(given_password.encode("utf-8"), password.encode("utf-8"))
     return user_ok and password_ok
