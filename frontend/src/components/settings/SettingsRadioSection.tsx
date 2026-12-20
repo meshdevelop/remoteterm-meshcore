@@ -224,6 +224,7 @@ export function SettingsRadioSection({
   const [mapImportRadius, setMapImportRadius] = useState('');
   const [mapImporting, setMapImporting] = useState(false);
   const [resendIgnoreRepeaters, setResendIgnoreRepeaters] = useState('');
+  const [roomKeepaliveMinutes, setRoomKeepaliveMinutes] = useState('');
   const [floodBusy, setFloodBusy] = useState(false);
   const [floodError, setFloodError] = useState<string | null>(null);
 
@@ -267,6 +268,7 @@ export function SettingsRadioSection({
     setMapImportEnabled(appSettings.map_import_enabled ?? false);
     setMapImportRadius(String(appSettings.map_import_radius_km ?? 300));
     setResendIgnoreRepeaters((appSettings.auto_resend_ignore_repeaters ?? []).join(', '));
+    setRoomKeepaliveMinutes(String(appSettings.room_keepalive_minutes));
   }, [appSettings]);
 
   const currentPreset = useMemo(() => {
@@ -576,6 +578,14 @@ export function SettingsRadioSection({
       if (mapImportEnabled && (geofenceLat.trim() === '' || geofenceLon.trim() === '')) {
         setFloodError('Set the geofence centre before turning on the map import');
         return;
+      }
+      const newKeepalive = parseInt(roomKeepaliveMinutes, 10);
+      if (!isNaN(newKeepalive) && newKeepalive !== appSettings.room_keepalive_minutes) {
+        if (newKeepalive !== 0 && (newKeepalive < 15 || newKeepalive > 1440)) {
+          setFloodError('Room keep-alive must be 0 (off) or between 15 and 1440 minutes');
+          return;
+        }
+        update.room_keepalive_minutes = newKeepalive;
       }
       if (Object.keys(update).length > 0) {
         await onSaveAppSettings(update);
@@ -1501,6 +1511,29 @@ export function SettingsRadioSection({
           previous message is heard. Every message also waits until the radio hears nothing for 3
           seconds. A repeater cannot hear while it repeats, so messages sent too close together get
           lost. This setting is the longest wait.
+        </p>
+      </div>
+
+      <div className="space-y-2">
+        <Label htmlFor="room-keepalive">Room Server Keep-Alive</Label>
+        <div className="flex items-center gap-2">
+          <Input
+            id="room-keepalive"
+            type="number"
+            min="0"
+            max="1440"
+            step="1"
+            value={roomKeepaliveMinutes}
+            onChange={(e) => setRoomKeepaliveMinutes(e.target.value)}
+            className="w-28"
+          />
+          <span className="text-sm text-muted-foreground">minutes (0 = off, minimum 15)</span>
+        </div>
+        <p className="text-[0.8125rem] text-muted-foreground">
+          A room server stops sending you new posts after three in a row go unacknowledged. When
+          this is on, RemoteTerm sends a status request after each room login, and again at this
+          interval while the room is open on screen, so the posts resume. Each request adds mesh
+          traffic.
         </p>
       </div>
 

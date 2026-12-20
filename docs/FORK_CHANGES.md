@@ -1,8 +1,9 @@
 # Changes in the meshdevelop fork
 
 This fork ([meshdevelop/remoteterm-meshcore](https://github.com/meshdevelop/remoteterm-meshcore)) is based on
-[statico/remoteterm-meshcore](https://github.com/statico/remoteterm-meshcore) **3.30.0**. It adds a set of
-client-side spam filters for channel messages, a few Home Assistant improvements and some smaller features.
+[statico/remoteterm-meshcore](https://github.com/statico/remoteterm-meshcore) **3.31.0**. It adds a set of
+client-side spam filters for channel messages, a few Home Assistant improvements, a session login, LAN access to
+repeaters and some smaller features.
 
 The changes came out of daily use on the Dutch MeshCore network, where a few nodes flood the Public channel
 with spam and replays. Everything is meant to be offered upstream; since upstream accepts issues rather than
@@ -45,9 +46,9 @@ With all settings at their defaults the fork behaves like upstream, apart from i
 
 ### Notes for merging
 
-- **Migration numbers.** This fork uses migrations `_070` – `_078`, `_081` and `_082` for its own columns and tables. Upstream's
-  `_070_reach_settings` and `_071_summary_providers` were renumbered to `_079` and `_080` here (both are
-  idempotent, so the order doesn't matter for existing databases). If upstream takes these changes, the fork's
+- **Migration numbers.** This fork uses migrations `_070` – `_078` and `_081` – `_083` for its own columns and tables.
+  Upstream's `_070_reach_settings`, `_071_summary_providers` and `_072_room_keepalive_minutes` were renumbered to
+  `_079`, `_080` and `_084` here (all are idempotent, so the order doesn't matter for existing databases). If upstream takes these changes, the fork's
   migrations need new numbers after upstream's latest one.
 - Every feature has backend and frontend tests; `./scripts/quality/all_quality.sh` passes.
 - `scripts/explain_geofence.py` is a read-only diagnostic CLI over the same code as "Why was this kept?".

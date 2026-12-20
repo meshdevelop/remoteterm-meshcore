@@ -1326,8 +1326,9 @@ class AppSettings(BaseModel):
     auto_resend_channel: bool = Field(
         default=False,
         description=(
-            "When enabled, outgoing channel messages that receive no echo within 2 seconds "
-            "are automatically byte-perfect resent once (within the 30-second dedup window)"
+            "When enabled, outgoing channel messages that receive no echo within 6 seconds "
+            "are automatically byte-perfect resent once, after waiting for quiet air "
+            "(within the 30-second dedup window)"
         ),
     )
     auto_resend_ignore_repeaters: list[str] = Field(
@@ -1464,6 +1465,13 @@ class AppSettings(BaseModel):
             "previous one's first echo/ACK and 2s with no packets heard, or this "
             "many seconds at most, so repeaters finish one message before the next "
             "(0 = no wait)"
+        ),
+    )
+    room_keepalive_minutes: int = Field(
+        default=0,
+        description=(
+            "How often the UI sends a status request to the room server that is open "
+            "on screen, so a room that stopped pushing posts resumes (0 = never)"
         ),
     )
 

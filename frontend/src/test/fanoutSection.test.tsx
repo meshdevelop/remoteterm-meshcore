@@ -137,6 +137,7 @@ beforeEach(() => {
     reach_analyzer: false,
     reach_corescope_url: '',
     send_gap_seconds: 4,
+    room_keepalive_minutes: 0,
   });
   mockedApi.getRadioConfig.mockResolvedValue({
     public_key: 'aa'.repeat(32),
@@ -1343,6 +1344,7 @@ describe('SettingsFanoutSection', () => {
       reach_analyzer: false,
       reach_corescope_url: '',
       send_gap_seconds: 4,
+      room_keepalive_minutes: 0,
     });
 
     renderSection();

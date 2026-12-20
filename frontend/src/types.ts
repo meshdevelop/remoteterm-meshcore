@@ -531,6 +531,7 @@ export interface AppSettings {
   map_import_radius_km: number;
   map_import_last_at: number | null;
   map_import_count: number;
+  room_keepalive_minutes: number;
 }
 
 export interface AppSettingsUpdate {
@@ -566,6 +567,7 @@ export interface AppSettingsUpdate {
   repeated_hop_filter?: boolean;
   map_import_enabled?: boolean;
   map_import_radius_km?: number;
+  room_keepalive_minutes?: number;
 }
 
 export interface PacketReach {
