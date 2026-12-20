@@ -40,7 +40,7 @@ With all settings at their defaults the fork behaves like upstream, apart from i
 - **No automated radio traffic is added.** Item 1 only changes *when* the existing single auto-resend
   triggers; it never sends more than upstream does.
 - **No internet traffic enters the mesh.** Item 6 downloads repeater locations into the local database to help
-  the geofence and the route map. Nothing from it is transmitted.
+  the geofence, the route map and the Neighbors pane. Nothing from it is transmitted.
 - Filtered messages are not stored, broadcast, pushed or fanned out, but their raw packets stay in the packet
   feed, so nothing disappears without a trace.
 
@@ -180,6 +180,8 @@ radius of the geofence centre and on the radio's frequency. They are stored in a
   about six per hop, which would make the result random.
 - The route map shows them too: a contact without a heard location takes the map location, and map-only
   repeaters appear as `<name> (map)`. 1-byte paths resolve against heard contacts only.
+- The repeater dashboard's Neighbors pane uses them the same way: a neighbour whose advert never reached us
+  shows as `<name> (map)` with a distance, instead of a bare key prefix; a heard contact's own name and location win.
 
 **Where.** Settings → Radio, "Repeater Locations from the MeshCore Map" (checkbox, radius, "Import now", last
 import status). API: `POST /settings/map-import`, `GET /settings/map-import/locations`.

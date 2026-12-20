@@ -69,6 +69,7 @@ vi.mock('../api', () => ({
       .mockResolvedValue({ saved: false, usable: false, detail: null }),
     deleteServerPassword: vi.fn().mockResolvedValue({ saved: false, usable: false, detail: null }),
     setContactRoutingOverride: vi.fn().mockResolvedValue({ status: 'ok' }),
+    getMapRepeaterLocations: vi.fn().mockResolvedValue([]),
     getRepeaterLan: vi.fn(),
     setRepeaterLan: vi.fn(),
     connectRepeaterLan: vi.fn(),
