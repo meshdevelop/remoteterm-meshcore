@@ -322,8 +322,13 @@ class Database:
         # Run any pending migrations before creating indexes, so that
         # legacy databases have all required columns first.
         from app.migrations import run_migrations
+        from app.migrations.fork import convert_legacy_numbering, run_fork_migrations
 
+        # Fork: upstream's migrations keep upstream's numbers; the fork's own run
+        # on a separate track after them (see app/migrations/fork/__init__.py).
+        await convert_legacy_numbering(self._connection)
         await run_migrations(self._connection)
+        await run_fork_migrations(self._connection)
 
         await self._connection.executescript(SCHEMA_INDEXES)
         await self._connection.commit()
