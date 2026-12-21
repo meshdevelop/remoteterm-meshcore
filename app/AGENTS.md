@@ -453,6 +453,10 @@ Repository writes should prefer typed models such as `ContactUpsert` over ad hoc
 
 Note: MQTT, community MQTT, and bot configs were migrated to the `fanout_configs` table (migrations 36-38).
 
+## Logging
+
+`setup_logging()` (`config.py`) applies `MESHCORE_LOG_LEVEL` to everything, including the `meshcore` library: the library resets its logger to INFO whenever a `MeshCore` instance is created, so a level *filter* on that logger (`_MinLevel`) enforces the setting. Two more filters there: `_DropDeliberateHints` drops the library's "consider using send_login_sync" hint (see "Server login route escalation" for why `send_login` is used), and `_RepeatSquelch` collapses identical lines repeated within 60 s into a "(repeated N times)" summary, with the serial-port contention hint only for "Serial Connection started" bursts.
+
 ## Security Posture (intentional)
 
 - No per-user authn/authz model; optionally, operators may enable app-wide HTTP Basic auth, or a session login for that one account (`MESHCORE_AUTH_MODE=session`), for both HTTP and WS entrypoints.
