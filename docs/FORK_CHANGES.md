@@ -31,10 +31,12 @@ pull requests, each section below is written so it can be used as the body of an
 | 16 | LNA status in Radio Settings and next to the noise floor | boards with a switchable LNA | [→](#16-lna-status) |
 | 17 | Repeater CLI over the LAN (web config portal) instead of LoRa | off, per repeater | [→](#17-repeater-cli-over-the-lan) |
 | 18 | Visualizer legend as its own option | on | [→](#18-visualizer-legend-option) |
+| 19 | Quieter, more accurate meshcore log lines | always on | [→](#19-meshcore-log-lines) |
+| 20 | Fixes after merging upstream 3.31.0 | always on | [→](#20-fixes-after-merging-upstream-3310) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
-With all settings at their defaults the fork behaves like upstream, apart from items 9 (restart behaviour), 10,
-11, 12 and 15.
+With all settings at their defaults the fork behaves like upstream, apart from sections 9 (restart behaviour),
+10 – 13, 15, 16 and 18 – 20.
 
 ### Fit with upstream's guiding principles
 
@@ -376,6 +378,35 @@ per browser with the other visualizer settings (default on).
 
 ---
 
+## 19. Meshcore log lines
+
+The `meshcore` library logs through RemoteTerm's logging, with three changes (`app/config.py`):
+
+- **Follows `MESHCORE_LOG_LEVEL`.** The library sets its own logger to INFO each time a connection is made, so its
+  INFO lines ("TCP Connection started") showed even at `WARNING` while RemoteTerm's own INFO lines were hidden. A
+  level filter on the `meshcore` logger now applies the configured level.
+- **No `send_login` hint.** The library warns "please consider using send_login_sync instead of send_login" on every
+  login. RemoteTerm uses `send_login` on purpose: it waits for both LOGIN_SUCCESS and LOGIN_FAILED (so a wrong
+  password is reported at once instead of as a timeout) and retries an unanswered login once as flood. Only that
+  exact hint is dropped.
+- **Repeat summary only for real bursts.** Identical lines in a row were counted regardless of time, so three TCP
+  reconnects hours apart produced "repeated 3 times — possible serial port contention". Repeats now count only
+  within 60 seconds of the previous identical line, and the serial-port hint is only added to repeated
+  "Serial Connection started" lines.
+
+Tip: a "TCP Connection started" without "Radio connection lost" before it is the library's own silent reconnect
+after the companion closed the TCP connection (for a Wi-Fi companion, usually a Wi-Fi drop).
+
+## 20. Fixes after merging upstream 3.31.0
+
+- **No login banner after a reload.** Upstream 3.31.0 reopens the repeater dashboard after a page reload by
+  remembering the login, but not the login attempt, so the banner showed "No server login attempt has been
+  recorded in this view yet." with retry buttons. With no attempt in this view the banner is now hidden, as after
+  a confirmed login. This also happens upstream.
+- **One status request per room login with keep-alive on.** In this fork the room auto-login first waits for the
+  saved-password status; upstream's keep-alive saw the room as open in that moment and sent a status request,
+  and the login then made another one due. The keep-alive now waits for the saved-password status too.
+
 ## Suggested upstream issues
 
 Upstream prefers small, comprehensible changes, so these could be filed as separate issues, roughly in this
@@ -393,5 +424,10 @@ order (later ones build on earlier ones):
 9. Saved repeater and room passwords (section 12) — independent of everything else
 10. Packet Filter pane (section 13) — useful for anyone running DMC repeater firmware
 11. Session login (section 14) and the service worker change (section 15)
+12. The meshcore log level and repeat summary (section 19) and the login banner after a reload (section 20,
+    first part) — bug fixes that apply to upstream as it is
+13. Visualizer legend as its own option (section 18)
+14. LNA status (section 16) and repeater CLI over the LAN (section 17) — only useful with repeater firmware that
+    has `get radio.fem.rxgain` or the web config portal
 
 Each issue can link to the relevant commits in this fork as a reference implementation.
