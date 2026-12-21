@@ -28,7 +28,8 @@ app/
 ├── config.py            # Env-driven runtime settings
 ├── channel_constants.py # Public/default channel constants shared across sync/send logic
 ├── database.py          # SQLite connection + base schema + migration runner
-├── migrations/          # Schema migrations (SQLite user_version, per-version modules)
+├── migrations/          # Schema migrations (SQLite user_version, per-version modules), numbered exactly as upstream
+│   └── fork/            # This fork's own migrations: separate track, own counter (fork_schema_version), run after upstream's
 ├── models.py            # Pydantic request/response models and typed write contracts (for example ContactUpsert)
 ├── version_info.py      # Unified version/build metadata resolution for debug + startup surfaces
 ├── repository/          # Data access layer (contacts, channels, messages, raw_packets, settings, fanout, push_subscriptions, telemetry_history)
@@ -412,9 +413,9 @@ Main tables:
 - `contact_telemetry_history` (time-series LPP telemetry snapshots for tracked contacts; same schema as repeater table)
 - `fanout_configs` (MQTT, bot, webhook, Apprise, Pushbullet, Pushover, SQS integration configs)
 - `push_subscriptions` (Web Push browser subscriptions with delivery metadata; UNIQUE on endpoint)
-- `auth_sessions` (migration 082: session-login sessions; `token_hash` = SHA-256 of the cookie value, never the cookie itself; `id` is a short public id for listing/revoking; expired rows are purged on each login)
-- `repeater_lan_settings` (migration 083: per-repeater LAN switch, default off, deleted with the contact)
-- `server_passwords` (migration 081: saved repeater/room passwords, one row per contact, deleted with the contact. `ciphertext` is a PyNaCl SecretBox under BLAKE2b(contact key, key = radio private key, person `remoteterm-pw-v1`), so the database alone reveals nothing; `radio_public_key` only explains why a password saved under another radio identity no longer decrypts. Logins can't use a hash because the real password must be sent to the server. Passwords never go back to the frontend.)
+- `auth_sessions` (fork migration 011: session-login sessions; `token_hash` = SHA-256 of the cookie value, never the cookie itself; `id` is a short public id for listing/revoking; expired rows are purged on each login)
+- `repeater_lan_settings` (fork migration 012: per-repeater LAN switch, default off, deleted with the contact)
+- `server_passwords` (fork migration 010: saved repeater/room passwords, one row per contact, deleted with the contact. `ciphertext` is a PyNaCl SecretBox under BLAKE2b(contact key, key = radio private key, person `remoteterm-pw-v1`), so the database alone reveals nothing; `radio_public_key` only explains why a password saved under another radio identity no longer decrypts. Logins can't use a hash because the real password must be sent to the server. Passwords never go back to the frontend.)
 - `app_settings` (includes `vapid_private_key` and `vapid_public_key` for Web Push VAPID signing)
 
 Contact route state is canonicalized on the backend:
@@ -443,15 +444,25 @@ Repository writes should prefer typed models such as `ContactUpsert` over ad hoc
 - `telemetry_interval_hours`
 - `send_gap_seconds`
 - `replay_filter_hours` (0 = off; incoming channel messages with the same channel + text as one received within N hours, differing in sender timestamp or exact text, are not stored; their raw packet is linked to the original. Text is compared with `normalize_replay_text` (`repository/messages.py`): invisible format characters, runs of whitespace, leading/trailing whitespace and whitespace before a colon are ignored, because spammers pad replays, e.g. `WKP A    : Kliko    `; an exact text + timestamp match is still an echo)
-- `geofence_lat`, `geofence_lon`, `geofence_radius_km` (0 = off), `geofence_channels` (legacy; migration 076 moved it to `channels.filter_geofence`, which now decides where the geofence applies), `geofence_reply_window_minutes` (see `services/geofence.py`: an incoming channel message on a listed channel is not stored when a majority of the first three placed hops lie inside the circle (a hop is placed when all its located candidates are inside, or all outside; an ambiguous hop is resolved to the candidate nearest the closest hop with a single location, within 80 km and at least 2x nearer than the others; failing that, hop 1 votes inside if any candidate is inside, other ambiguous and unlocated hops don't vote; a tie keeps the message; exception: a 3-byte hop 1 that matches exactly one located repeater decides on its own; a hash that occurs more than once in the path (a forged prefix) counts only at its first occurrence and only with its inside candidates, and never decides alone as hop 1); `@[radio name]` mentions, messages within the reply window after our own post on that channel, and echoes of an already-stored message always pass; the raw packet stays undecrypted)
+- `geofence_lat`, `geofence_lon`, `geofence_radius_km` (0 = off), `geofence_channels` (legacy; fork migration 007 moved it to `channels.filter_geofence`, which now decides where the geofence applies), `geofence_reply_window_minutes` (see `services/geofence.py`: an incoming channel message on a listed channel is not stored when a majority of the first three placed hops lie inside the circle (a hop is placed when all its located candidates are inside, or all outside; an ambiguous hop is resolved to the candidate nearest the closest hop with a single location, within 80 km and at least 2x nearer than the others; failing that, hop 1 votes inside if any candidate is inside, other ambiguous and unlocated hops don't vote; a tie keeps the message; exception: a 3-byte hop 1 that matches exactly one located repeater decides on its own; a hash that occurs more than once in the path (a forged prefix) counts only at its first occurrence and only with its inside candidates, and never decides alone as hop 1); `@[radio name]` mentions, messages within the reply window after our own post on that channel, and echoes of an already-stored message always pass; the raw packet stays undecrypted)
 - `one_byte_filter` (off): hide channel messages whose path uses 1-byte hop hashes (checked with the malformed filter; counted as `one_byte`; per-channel `channels.filter_one_byte`)
-- `repeated_hop_filter` (off): hide channel messages whose route (2+ byte hashes) contains the same hop hash twice (`repeated_hop_hashes` in `path_utils.py`; a repeater forwards a packet only once, so this marks a forged start or a replay that kept its original route); checked with the malformed filter, counted as `repeated_hop`, per-channel `channels.filter_repeated_hop` (migration 078)
+- `repeated_hop_filter` (off): hide channel messages whose route (2+ byte hashes) contains the same hop hash twice (`repeated_hop_hashes` in `path_utils.py`; a repeater forwards a packet only once, so this marks a forged start or a replay that kept its original route); checked with the malformed filter, counted as `repeated_hop`, per-channel `channels.filter_repeated_hop` (fork migration 009)
 - `message_age_limit_minutes` (0 = off) and `malformed_filter` (see `drop_by_basic_filters` in `services/messages.py`: checked first, on both channel ingest paths; the sender timestamp is compared with `received_at`, so historical decryption judges by the original receive time; malformed = zero timestamp, more than a week off, or no text; invalid UTF-8 is already rejected by the decoder). Hidden messages are counted as `age` / `malformed` in `channel_filtered_messages`.
 - `map_import_enabled`, `map_import_radius_km`, `map_import_last_at`, `map_import_count` (see `services/map_import.py`: once a day, and on `POST /settings/map-import`, repeaters/room servers within the radius of the geofence centre and on our radio frequency are fetched from `map.meshcore.io/api/v1/nodes` into `map_repeater_locations`; that table only fills in hop locations for the geofence, never contacts, and heard-advert locations win)
 - `room_keepalive_minutes`
 - `reach_analyzer`, `reach_corescope_url` (opt-in Check Reach: `GET /api/packets/{id}/reach` sends only the packet hash to MeshCore Analyzer and/or a CoreScope instance; `app/services/reach.py`)
 
 Note: MQTT, community MQTT, and bot configs were migrated to the `fanout_configs` table (migrations 36-38).
+
+## Migrations (fork)
+
+Two tracks, run in this order by `Database.connect()` (`database.py`):
+
+1. `convert_legacy_numbering` (`migrations/fork/__init__.py`): once, for databases from before the split, which used one shared number (fork migrations at 70 – 78 and 81 – 83; upstream's 70 – 72 renumbered to 79, 80, 84). Recognised by `app_settings.auto_resend_ignore_repeaters` without a `fork_schema_version` table; maps the old number to (upstream `user_version`, fork version) without running anything.
+2. Upstream's `run_migrations` over `migrations/_NNN_*.py`: unchanged from upstream, same numbers, progress in `user_version`.
+3. `run_fork_migrations` over `migrations/fork/_NNN_*.py`: progress in the one-row `fork_schema_version` table.
+
+Rules: never renumber upstream migrations; merge them in as they are. New fork schema changes go in `migrations/fork/` with the next fork number and must be idempotent (check for the column/table first), because upstream migrations can land between them. `tests/test_migrations/conftest.py` stays identical to upstream (`LATEST_SCHEMA_VERSION` = upstream's latest); the fork's track is covered by `tests/test_migrations/test_fork_migrations.py` (fresh, from upstream, from the original repo, back to upstream, legacy conversion).
 
 ## Logging
 

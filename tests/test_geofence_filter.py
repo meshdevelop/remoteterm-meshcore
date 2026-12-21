@@ -560,10 +560,10 @@ class TestPerChannelOverrides:
 
 @pytest.mark.asyncio
 async def test_migration_moves_geofence_channel_list(test_db):
-    """Migration 076 turns the old global channel list into per-channel switches."""
+    """Fork migration 007 turns the old global channel list into per-channel switches."""
     import json
 
-    from app.migrations._076_channel_filter_overrides import migrate
+    from app.migrations.fork._007_channel_filter_overrides import migrate
     from app.repository import ChannelRepository
     from app.repository.channels import db
 

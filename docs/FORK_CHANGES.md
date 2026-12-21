@@ -33,6 +33,7 @@ pull requests, each section below is written so it can be used as the body of an
 | 18 | Visualizer legend as its own option | on | [→](#18-visualizer-legend-option) |
 | 19 | Quieter, more accurate meshcore log lines | always on | [→](#19-meshcore-log-lines) |
 | 20 | Fixes after merging upstream 3.31.0 | always on | [→](#20-fixes-after-merging-upstream-3310) |
+| 21 | Switching between this fork and upstream: separate migration track | always on | [→](#21-switching-between-this-fork-and-upstream) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from sections 9 (restart behaviour),
@@ -49,10 +50,17 @@ With all settings at their defaults the fork behaves like upstream, apart from s
 
 ### Notes for merging
 
-- **Migration numbers.** This fork uses migrations `_070` – `_078` and `_081` – `_083` for its own columns and tables.
-  Upstream's `_070_reach_settings`, `_071_summary_providers` and `_072_room_keepalive_minutes` were renumbered to
-  `_079`, `_080` and `_084` here (all are idempotent, so the order doesn't matter for existing databases). If upstream takes these changes, the fork's
-  migrations need new numbers after upstream's latest one.
+- **Migrations: a separate track for the fork.** Upstream's migrations stay in `app/migrations/` with upstream's
+  numbers (now up to `_072`) and record progress in SQLite's `user_version`, exactly as upstream. This fork's own
+  migrations live in `app/migrations/fork/` as `_001` – `_012` and record progress in a one-row table,
+  `fork_schema_version`; they run after upstream's on every start (`app/database.py`). So a database coming from
+  upstream (or from jkingsman's original) gets all fork migrations on its first start here; a database going back to
+  upstream has an upstream-correct `user_version` and the fork's extra tables and columns are ignored there; and new
+  upstream migrations merge in with their own numbers, without renumbering. Fork migrations must check whether a
+  column or table exists before adding it. Databases from before this split used one shared numbering (fork migrations
+  at 70 – 78 and 81 – 83, upstream's 70 – 72 renumbered to 79, 80 and 84); they are converted once, on the first start,
+  without running anything again (`convert_legacy_numbering`, recognised by `app_settings.auto_resend_ignore_repeaters`).
+  If upstream takes a fork feature, its migration moves to upstream's track at upstream's next number.
 - Every feature has backend and frontend tests; `./scripts/quality/all_quality.sh` passes.
 - `scripts/explain_geofence.py` is a read-only diagnostic CLI over the same code as "Why was this kept?".
 
@@ -71,7 +79,7 @@ no hops, or when no path was stored. Empty list = upstream behaviour.
 
 **Where.** Settings → Radio, "Ignore Echoes From Repeaters" under the auto-resend toggle.
 
-**Commit.** `d7ba6e8` · migration `_070`.
+**Commit.** `d7ba6e8` · fork migration `_001`.
 
 ## 2. Replay filter
 
@@ -92,7 +100,7 @@ The raw packet is linked to the original message, so it stays traceable and isn'
 
 **Where.** Settings → Radio, "Hide Replayed Channel Messages"; per channel, see section 7.
 
-**Commits.** `db5554c`, `5b90b10` · migration `_071`.
+**Commits.** `db5554c`, `5b90b10` · fork migration `_002`.
 
 ## 3. Message-age limit and malformed-message filter
 
@@ -113,7 +121,7 @@ Both are judged against `received_at`, so historical decryption gives the same v
 **Where.** Settings → Radio, "Message Age Limit" and "Hide Malformed Channel Messages"; per channel, see
 section 7.
 
-**Commit.** `bf21641` · migration `_075`.
+**Commit.** `bf21641` · fork migration `_006`.
 
 ## 4. 1-byte-path filter and repeated-hop filter
 
@@ -130,7 +138,7 @@ hop were spam and none were genuine. `repeated_hop_filter` (off) hides them. 1-b
 **Where.** Settings → Radio, "Hide Messages with 1-Byte Paths" and "Hide Messages with a Repeated Hop"; per
 channel, see section 7.
 
-**Commits.** `7677c44`, `cd7c77c` · migrations `_077`, `_078`.
+**Commits.** `7677c44`, `cd7c77c` · fork migrations `_008`, `_009`.
 
 ## 5. Geofence filter
 
@@ -167,7 +175,7 @@ Each rule came from a real spam path that got through an earlier version; the co
 **Where.** Settings → Radio, "Geofence Channel Messages" (centre, radius, reply window). Which channels are
 geofenced is set per channel (section 7).
 
-**Commits.** `89a2ee3`, `5bc5b49`, `551f3b3`, `fbd17ef`, `5fdd71a`, `a1a3231`, `23c58c4` · migration `_072`.
+**Commits.** `89a2ee3`, `5bc5b49`, `551f3b3`, `fbd17ef`, `5fdd71a`, `a1a3231`, `23c58c4` · fork migration `_003`.
 
 ## 6. Repeater locations from the MeshCore map
 
@@ -193,7 +201,7 @@ radius of the geofence centre and on the radio's frequency. They are stored in a
 **Where.** Settings → Radio, "Repeater Locations from the MeshCore Map" (checkbox, radius, "Import now", last
 import status). API: `POST /settings/map-import`, `GET /settings/map-import/locations`.
 
-**Commits.** `0f9741c`, `83189bd`, `3ab9a54` · migration `_073`.
+**Commits.** `0f9741c`, `83189bd`, `3ab9a54` · fork migration `_004`.
 
 ## 7. Per-channel filter settings
 
@@ -205,7 +213,7 @@ hide / show). "Default" follows the global value. Resolution lives in `services/
 
 **Where.** Channel header → filter button ("Spam filters for this channel"). API: `POST /channels/{key}/filters`.
 
-**Commit.** `eecadff` · migration `_076` (moves the earlier global geofence channel list into the channels
+**Commit.** `eecadff` · fork migration `_007` (moves the earlier global geofence channel list into the channels
 table).
 
 ## 8. Seeing what the filters do
@@ -215,7 +223,7 @@ Filters drop messages silently, so the fork adds three ways to see what they cat
 - **Hidden-message counters.** One row per distinct hidden message (hash of text + sender timestamp), so
   echoes via other routes and historical re-decryption count once. The channel info pane shows a "Hidden by
   filters" table (1h / 24h / 7d / all) once anything was hidden, with its rows in the order the filters are
-  applied and a Total row that sums each column. Commits `f87be8f`, `27ad5ff` · migration `_074`.
+  applied and a Total row that sums each column. Commits `f87be8f`, `27ad5ff` · fork migration `_005`.
 - **"Why was this kept?"** In the route dialog of an incoming channel message: the message id (click to copy)
   and a button that re-runs every filter on the stored message with the current settings and locations. It
   shows each filter's verdict, the earlier copy for a replay, and per route the hops with their located
@@ -283,7 +291,7 @@ another radio identity no longer decrypts; RemoteTerm says so and the next login
 **API.** Login bodies gain `use_saved_password` and `remember_password`; responses gain `password_saved` /
 `password_note`. `GET` / `DELETE /contacts/{key}/server-password` report or forget a saved password.
 
-**Migration.** `_081`.
+**Fork migration.** `_010`.
 
 ## 13. Packet Filter pane
 
@@ -325,7 +333,7 @@ HTTPS) that stays valid for `MESHCORE_AUTH_SESSION_DAYS` (default 30) after the 
 - `basic` (the default) keeps upstream behaviour.
 
 **API.** `/api/auth/login`, `/logout`, `/status`, `/sessions`, `DELETE /sessions/{id}`,
-`/sessions/revoke-others`. **Migration.** `_082`.
+`/sessions/revoke-others`. **Fork migration.** `_011`.
 
 ## 15. Service worker only for web push
 
@@ -366,7 +374,7 @@ you asked for OTA) and waits up to 5 s until the portal no longer answers; only 
 got lost or the portal keeps answering, the console says so and `start ota` is not sent. Typing `stop webconfig` closes
 the session too. The dashboard then stays on LoRa until **Connect** is clicked. Notes: the portal has one login at a time, so a
 browser on the portal page gets logged out (RemoteTerm logs in again when it is the one thrown out); the traffic is
-plain HTTP, so only private addresses are used. **Migration.** `_083`.
+plain HTTP, so only private addresses are used. **Fork migration.** `_012`.
 
 
 ## 18. Visualizer legend option
@@ -406,6 +414,24 @@ after the companion closed the TCP connection (for a Wi-Fi companion, usually a 
 - **One status request per room login with keep-alive on.** In this fork the room auto-login first waits for the
   saved-password status; upstream's keep-alive saw the room as open in that moment and sent a status request,
   and the login then made another one due. The keep-alive now waits for the saved-password status too.
+
+## 21. Switching between this fork and upstream
+
+You can switch an existing RemoteTerm installation between upstream ([statico](https://github.com/statico/remoteterm-meshcore)
+or the original [jkingsman](https://github.com/jkingsman/Remote-Terminal-for-MeshCore) repository) and this fork, in
+either direction, and keep your database:
+
+- **From upstream to this fork:** the first start adds this fork's tables and columns. Everything you had stays.
+- **From this fork back to upstream:** upstream starts as usual and applies its own newer migrations, if any. This
+  fork's extra tables and columns stay in the database unused, so switching back again later keeps those settings.
+- **Before you switch,** stop RemoteTerm and copy the database file, as with any upgrade.
+
+How it works: the database records how far upstream's migrations have run in one number (SQLite's `user_version`).
+This fork keeps that number exactly as upstream, and keeps its own migrations on a separate track with its own
+counter (table `fork_schema_version`), run after upstream's. Earlier versions of this fork shared upstream's number,
+which made a database from statico's RemoteTerm skip some of the fork's migrations; such databases are converted once
+on the first start, without running anything again. Details for developers: "Notes for merging" above and
+`app/migrations/fork/__init__.py`.
 
 ## Suggested upstream issues
 
