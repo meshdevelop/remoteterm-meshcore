@@ -304,18 +304,23 @@ another radio identity no longer decrypts; RemoteTerm says so and the next login
 ## 13. Packet Filter pane
 
 **Problem.** DutchMeshCore (DMC) repeater firmware can refuse to forward packets (hop limits, rate limits,
-1-byte paths, malformed packets, ...), and this fork's firmware adds a geofence and a loop check. Their
+1-byte paths, malformed packets, a loop check since 18 Dec 2026, ...), and this fork's firmware adds a geofence. Their
 counters were only visible by typing `filter` commands in the console.
 
 **What it does.** A "Packet Filter" pane in the repeater dashboard shows the airtime the filter saved and, per
-rule, how many packets were dropped since boot (or would have been, under dry run), including the geofence and
-loop check on the fork's firmware.
+rule, how many packets were dropped since boot (or would have been, under dry run), including the geofence on
+the fork's firmware and the loop check (with its drops per packet type) wherever the firmware has one.
 
 - Fetched over the mesh like the other panes, with a fixed set of read-only `filter` commands (admin login).
   `filter` goes first; on other firmware the pane stops there and says so, so other repeaters cost one request.
 - Load All fetches the basic set (5 commands: `filter`, `filter stats air`, `filter stats hops`, `filter geo`,
-  `filter loop`); the "Packet Filter details" sub-section (own refresh icon, like Advert Intervals) fetches limits, per-rule
-  breakdowns and the geofence/loop statistics on demand.
+  `filter stats loop`); the "Packet Filter details" sub-section (own refresh icon, like Advert Intervals) fetches limits, per-rule
+  breakdowns and the geofence statistics on demand.
+- **Loop check, two reply formats.** The loop check was this fork's until DMC built its own (18 Dec 2026); the fork
+  uses DMC's since then. The pane reads `filter stats loop` in both formats: DMC's (`Filter: loop check on, no loops
+  dropped`, or `Loop check on: dropped 61` with a `Types: 05:40, 04:15, 02:6` line) and the fork's older one
+  (`Loop stats: on, dropped 12, top 05:9 04:3`). The loop row shows on stock DMC too, independent of the geofence.
+  Not `filter loop`: DMC's reply to it has no count.
 - Replies are parsed leniently; unmatched replies are shown raw, cut-off replies are flagged, and a missing reply
   shows "no reply" for that row only.
 - There is no total row: under dry run one packet can be counted by several rules.

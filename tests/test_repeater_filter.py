@@ -21,7 +21,6 @@ SHED = {
     " (dry-run)",
     "filter hops": "[TYPE: MAX_HOPS]\n00: 8\n01: 8\n02: 8\n05: 16",
     "filter geo": "Geo: on 52.37000,4.90000 15km, list 6071, dropped 4 of 6, ch Public",
-    "filter loop": "Loop: on, dropped 3",
     "filter stats hash": "Blocked 7 [1B:7 2B:0 3B:0]\n  Top types: 05:5 00:1 04:1",
     "filter stats hops": "[TYPE: DROPS(MAX)]\n00: 32(8)\n01: 3(8)\n02: 9(8)\n03: 1(8)\n07: 2(8)"
     "\n08: 4(8)",
@@ -80,9 +79,10 @@ class TestParsing:
         assert (geo.list_size, geo.judged, geo.dropped) == (6071, 6, 4)
         assert geo.channels == "Public"
         loop = result.loop
-        assert (loop.enabled, loop.dropped, loop.top_types) == (True, 3, [])
+        assert (loop.enabled, loop.dropped) == (True, 3)
+        assert [(t.name, t.count) for t in loop.top_types] == [("GRP_TXT", 3)]
         assert result.truncated == []
-        assert result.raw["filter loop"] == SHED["filter loop"]
+        assert result.raw["filter stats loop"] == SHED["filter stats loop"]
 
     def test_prompt_is_stripped_from_every_line(self):
         enabled, dry_run, totals = rf.parse_summary(
@@ -91,15 +91,14 @@ class TestParsing:
         assert (enabled, dry_run) == (False, False)
         assert totals.malformed == 5
 
-    def test_dmc_firmware_without_fork_commands(self):
+    def test_dmc_firmware_before_its_loop_check(self):
+        """DMC before 18 Dec: no geofence, and `filter stats loop` gives the help text."""
         replies = {
             **SHED,
             "filter": "Filter on: Blocked [ Hops: 1 | Rate: 0 | Channel: 0 | Hash: 0 | "
             "Malformed: 0 ]",
             "filter geo": "Filter: command error",
-            "filter loop": "Filter: command error",
-            "filter stats geo": "Filter: command error",
-            "filter stats loop": "Filter: command error",
+            "filter stats loop": "filter stats [hash|hops|rate|air]",
         }
         result = rf.build_filter_response(replies)
 
@@ -107,6 +106,24 @@ class TestParsing:
         assert result.fork_available is False
         assert result.geo is None
         assert result.loop is None
+
+    def test_dmc_firmware_with_its_loop_check(self):
+        """DMC since 18 Dec: no geofence, but the loop check is there."""
+        replies = {
+            **SHED,
+            "filter geo": "Filter: command error",
+            "filter stats loop": "> Loop check on: dropped 61\n  Types: 05:40, 04:15, 02:6",
+        }
+        result = rf.build_filter_response(replies)
+
+        assert result.fork_available is False
+        assert result.geo is None
+        assert (result.loop.enabled, result.loop.dropped) == (True, 61)
+        assert [(t.name, t.count) for t in result.loop.top_types] == [
+            ("GRP_TXT", 40),
+            ("ADVERT", 15),
+            ("TXT_MSG", 6),
+        ]
 
     def test_geofence_off_and_loop_without_drops(self):
         geo = rf.parse_geo(
@@ -116,8 +133,52 @@ class TestParsing:
         assert (geo.enabled, geo.active, geo.lat, geo.list_size) == (False, False, None, None)
         assert (geo.dropped, geo.judged, geo.channels) == (0, 0, "*")
 
-        loop = rf.parse_loop("Loop: on, dropped 0", "Loop stats: on, dropped 0")
+        loop = rf.parse_loop("Loop stats: on, dropped 0")
         assert (loop.enabled, loop.dropped, loop.top_types) == (True, 0, [])
+
+    @pytest.mark.parametrize(
+        "reply,enabled,dropped,types",
+        [
+            # DMC since 18 Dec 2026, and the fork from 217acca on
+            ("> Filter: loop check on, no loops dropped", True, 0, []),
+            ("> Filter: loop check off", False, 0, []),
+            ("> Filter: loop check on", True, 0, []),
+            (
+                "> Loop check on: dropped 61\n  Types: 05:40, 04:15, 02:6",
+                True,
+                61,
+                [(5, 40), (4, 15), (2, 6)],
+            ),
+            ("> Loop check off: dropped 61\n  Types: 05:40", False, 61, [(5, 40)]),
+            ("> Loop check on: dropped 7", True, 7, []),
+            # the fork up to rmb-v1.19.0.6 / 43fad02
+            ("> Loop stats: on, dropped 0", True, 0, []),
+            ("> Loop stats: on, dropped 12, top 05:9 04:3", True, 12, [(5, 9), (4, 3)]),
+            ("> Loop stats: off, would drop 3, top 05:3", False, 3, [(5, 3)]),
+        ],
+    )
+    def test_loop_reply_formats(self, reply, enabled, dropped, types):
+        loop = rf.parse_loop(reply)
+        assert loop is not None
+        assert (loop.enabled, loop.dropped) == (enabled, dropped)
+        assert [(t.type, t.count) for t in loop.top_types] == types
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            None,
+            "> Filter: command error",
+            "> filter stats [hash|hops|rate|air]",
+            "Something new",
+        ],
+    )
+    def test_no_loop_check(self, reply):
+        assert rf.parse_loop(reply) is None
+
+    def test_cut_off_types_line_keeps_what_arrived(self):
+        loop = rf.parse_loop("Loop check on: dropped 99\n  Types: 05:40, 04:15, 02..")
+        assert loop is not None and loop.dropped == 99
+        assert [(t.type, t.count) for t in loop.top_types] == [(5, 40), (4, 15)]
 
     @pytest.mark.parametrize(
         "reply,expected",
@@ -168,7 +229,6 @@ class TestParsing:
                 "filter hops": SHED["filter hops"],
                 "filter stats hash": SHED["filter stats hash"],
                 "filter stats geo": SHED["filter stats geo"],
-                "filter stats loop": SHED["filter stats loop"],
                 "filter rate": "[TYPE: LIMIT,SECS,SOFT]\n04: 2,3600,1\n05: 20,60,0",
                 "filter stats rate": "[TYPE: DROPS(LIMIT/SECS)]\n05: 3(20/60)",
                 "filter geo channel": "Geo: channels * (all group texts), kept: Public",
@@ -187,7 +247,6 @@ class TestParsing:
         ]
         geo = result.geo_stats
         assert (geo.active, geo.checked, geo.judged, geo.dropped) == (True, 6, 6, 4)
-        assert [(t.name, t.count) for t in result.loop_stats.top_types] == [("GRP_TXT", 3)]
         assert [(t.name, t.limit, t.secs, t.soft) for t in result.rate_limits] == [
             ("ADVERT", 2, 3600, "1"),
             ("GRP_TXT", 20, 60, "0"),
