@@ -1702,9 +1702,11 @@ export function SettingsRadioSection({
           path that have a known location lie inside the circle (a first hop with a 3-byte hash and
           a single match decides on its own). A short hop hash that matches repeaters both inside
           and outside is resolved by the neighbouring hops; if that fails, the first hop counts as
-          inside when any match is inside. Repeaters without a location don't count. Messages that
-          @-mention you always come through, as does anything arriving within the reply window after
-          your own message on that channel. Dropped packets stay in the packet feed.
+          inside when any match is inside. Repeaters without a location don't count. A route whose
+          first counted repeater is inside and that then moves steadily further away is dropped too,
+          even when most of those three are already outside the circle. Messages that @-mention you
+          always come through, as does anything arriving within the reply window after your own
+          message on that channel. Dropped packets stay in the packet feed.
         </p>
       </div>
 

@@ -410,6 +410,8 @@ export interface FilterExplainRoute {
   hops: FilterExplainHop[];
   inside_votes: number;
   votes: number;
+  /** Dropped although the majority voted outside: starts inside, heads straight out */
+  heading_out?: boolean;
   verdict: 'drop' | 'keep' | 'unplaced' | 'not_judged';
   note: string;
 }

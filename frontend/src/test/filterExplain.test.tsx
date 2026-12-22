@@ -126,6 +126,21 @@ describe('PathModal filter explanation', () => {
     expect(screen.getByText(/1 of 2 inside → keep/)).toBeInTheDocument();
   });
 
+  it('names a drop because the route heads out of the circle', async () => {
+    const route = explanation.routes[0];
+    mockGetFilterExplanation.mockResolvedValue({
+      ...explanation,
+      summary: 'Would now be hidden: geofence, 1 of 3 inside, but heading out from inside.',
+      routes: [{ ...route, inside_votes: 1, votes: 3, heading_out: true, verdict: 'drop' }],
+    });
+    render(<PathModal {...baseProps} isIncomingChan />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Why was this kept?' }));
+    expect(
+      await screen.findByText(/1 of 3 inside, heading out from inside → drop/)
+    ).toBeInTheDocument();
+  });
+
   it('copies the message id', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });

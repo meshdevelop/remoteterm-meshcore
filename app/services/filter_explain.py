@@ -61,6 +61,11 @@ class ExplainRoute(BaseModel):
     hops: list[ExplainHop]
     inside_votes: int = 0
     votes: int = 0
+    heading_out: bool = Field(
+        default=False,
+        description="Dropped although the majority voted outside: the route starts "
+        "inside and each next voting hop is further from the centre",
+    )
     verdict: Literal["drop", "keep", "unplaced", "not_judged"]
     note: str = ""
 
@@ -267,6 +272,7 @@ async def _explain_route(
         hops=explained,
         inside_votes=origin.inside_votes,
         votes=len(origin.votes),
+        heading_out=origin.heading_out,
         verdict="drop" if origin.inside else "keep",
     )
 
@@ -299,6 +305,8 @@ def _summary(
     route = routes[0]
     if route.verdict == "drop":
         votes = f"{route.inside_votes} of {route.votes} inside"
+        if route.heading_out:
+            votes += ", but heading out from inside"
         if exemptions.mentioned:
             return f"Geofence: {votes}, but kept because it mentions this radio."
         if exemptions.within_reply_window:

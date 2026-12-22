@@ -708,3 +708,125 @@ class TestRepeatedHashes:
         )
         assert origin is not None
         assert [(v.hop_index, v.inside) for v in origin.votes] == [(0, True), (1, False)]
+
+
+class TestHeadingOutOfCircle:
+    """A route that starts inside and moves steadily away is dropped, even when
+    unknown first hops shift the vote window to where it has left a small circle."""
+
+    CENTER = (52.37, 4.90)
+    RADIUS = 15
+
+    @staticmethod
+    def _located(name: str, *locs: tuple[float, float]):
+        from app.models import Contact
+
+        return [
+            Contact(public_key=f"{name}{i}".ljust(64, "0"), name=name, type=2, lat=lat, lon=lon)
+            for i, (lat, lon) in enumerate(locs)
+        ]
+
+    def _classify(self, hops, table):
+        return classify_path_origin(hops, table, *self.CENTER, self.RADIUS)
+
+    def test_bassie_route_of_22_dec_is_dropped(self):
+        """Unknown 4747, F4CD; F0CB Rijnbuurt (2.9 km) or Belgium; Almere 21.7 km; ~64 km; ~88 km."""
+        table = {
+            "f0cb": self._located("F0CB", (52.346, 4.894), (50.80, 5.47)),
+            "3336": self._located("Almere", (52.376, 5.219)),
+            "1d31": self._located("LOIC", (52.52, 5.80)),
+            "cb94": self._located("PE1HTB", (52.62, 6.12)),
+        }
+        origin = self._classify(["4747", "f4cd", "f0cb", "3336", "1d31", "cb94"], table)
+        assert origin is not None
+        assert origin.inside_votes == 1 and len(origin.votes) == 3
+        assert origin.inside and origin.heading_out
+        assert "heading out from inside" in origin.describe()
+
+    def test_route_passing_through_from_outside_is_kept(self):
+        """Outside first (Almere), then Amsterdam, then further out: no outward start."""
+        table = {
+            "3336": self._located("Almere", (52.376, 5.219)),
+            "aaaa": self._located("AMS", (52.37, 4.88)),
+            "1d31": self._located("LOIC", (52.52, 5.80)),
+        }
+        origin = self._classify(["3336", "aaaa", "1d31"], table)
+        assert origin is not None and not origin.inside and not origin.heading_out
+
+    def test_not_steadily_outward_is_kept(self):
+        """Inside, then 64 km, then back to 22 km: not heading straight out."""
+        table = {
+            "aaaa": self._located("AMS", (52.346, 4.894)),
+            "1d31": self._located("LOIC", (52.52, 5.80)),
+            "3336": self._located("Almere", (52.376, 5.219)),
+        }
+        origin = self._classify(["aaaa", "1d31", "3336"], table)
+        assert origin is not None and not origin.inside
+
+    def test_hop_without_a_single_location_gives_no_direction(self):
+        """Two outside candidates for hop 2: no usable distance, so the vote stands."""
+        table = {
+            "aaaa": self._located("AMS", (52.346, 4.894)),
+            "bbbb": self._located("Two", (52.376, 5.219), (53.2, 6.6)),
+            "1d31": self._located("LOIC", (52.52, 5.80)),
+        }
+        origin = self._classify(["aaaa", "bbbb", "1d31"], table)
+        assert origin is not None and not origin.inside and not origin.heading_out
+
+    def test_fewer_than_three_voting_hops_gives_no_direction(self):
+        table = {
+            "aaaa": self._located("AMS", (52.346, 4.894)),
+            "3336": self._located("Almere", (52.376, 5.219)),
+        }
+        origin = self._classify(["aaaa", "3336"], table)
+        assert origin is not None and not origin.inside  # a 1-1 tie keeps
+
+    def test_explain_and_summary_name_the_reason(self):
+        from app.models import Message
+        from app.services.filter_explain import (
+            ExplainExemptions,
+            ExplainGeofence,
+            ExplainReplay,
+            ExplainRoute,
+            _summary,
+        )
+
+        route = ExplainRoute(
+            received_at=0,
+            hop_count=6,
+            hash_bytes=2,
+            deciding=True,
+            hops=[],
+            inside_votes=1,
+            votes=3,
+            heading_out=True,
+            verdict="drop",
+        )
+        message = Message(
+            id=1,
+            type="CHAN",
+            conversation_key="AA",
+            text="x: y",
+            received_at=0,
+            outgoing=False,
+            acked=0,
+        )
+        summary = _summary(
+            message,
+            [],
+            ExplainReplay(window_hours=0, earlier_message_id=None),
+            ExplainGeofence(
+                active=True, on_for_channel=True, lat=52.37, lon=4.9, radius_km=15, map_import=True
+            ),
+            ExplainExemptions(
+                radio_name="r",
+                mentioned=False,
+                reply_window_minutes=0,
+                minutes_since_own_post=None,
+                within_reply_window=False,
+            ),
+            [route],
+        )
+        assert (
+            summary == "Would now be hidden: geofence, 1 of 3 inside, but heading out from inside."
+        )
