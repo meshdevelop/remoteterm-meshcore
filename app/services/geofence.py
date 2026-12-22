@@ -19,7 +19,12 @@ The filter walks the path from the start and places each hop it can:
 
 The first three voting hops decide by majority; a tie, or no voting hop at
 all, keeps the message. Exception: a hop 1 with a 3-byte hash that matches
-exactly one located repeater decides on its own. Locations come from adverts our
+exactly one located repeater decides on its own. A majority "outside" is
+overruled when the route visibly heads out of the circle: the first voting hop
+is inside and each next one (each with a single location) is further from the
+centre than the one before. Unknown first hops (unlisted repeaters, or made-up
+hashes) otherwise shift the vote window to where the packet has already left a
+small circle. Locations come from adverts our
 radio heard, plus (optionally) repeaters imported from the MeshCore map, see
 ``services/map_import.py``. Messages that @[mention] this
 radio always come through, and so does anything arriving within the reply
@@ -74,6 +79,9 @@ class PlacedHop:
     hop: str
     inside: bool
     repeater_names: tuple[str, ...]
+    # Distance from the centre when the hop is placed on one location (a single
+    # candidate, or one resolved by its neighbours); None with several candidates.
+    distance_km: float | None = None
 
 
 @dataclass(frozen=True)
@@ -82,17 +90,36 @@ class PathOrigin:
 
     inside: bool
     votes: tuple[PlacedHop, ...]
+    # The majority voted outside, but the route starts inside and heads straight out.
+    heading_out: bool = False
 
     @property
     def inside_votes(self) -> int:
         return sum(1 for v in self.votes if v.inside)
 
     def describe(self) -> str:
-        return "; ".join(
+        text = "; ".join(
             f"hop {v.hop_index + 1} {v.hop} {'in' if v.inside else 'out'} "
             f"({', '.join(v.repeater_names)})"
             for v in self.votes
         )
+        return f"{text}; heading out from inside" if self.heading_out else text
+
+
+def heads_out_of_circle(votes: Sequence[PlacedHop], vote_hops: int = ORIGIN_VOTE_HOPS) -> bool:
+    """True when the route starts inside and moves steadily away from the centre.
+
+    All ``vote_hops`` voting hops must have a single location (several candidates
+    give no usable distance), the first must be inside, and each next one must be
+    further from the centre than the one before. A route that merely passes the
+    circle comes closer first, or has an outside hop before it.
+    """
+    if len(votes) < vote_hops or not votes[0].inside:
+        return False
+    distances = [v.distance_km for v in votes[:vote_hops]]
+    if any(d is None for d in distances):
+        return False
+    return all(b > a for a, b in zip(distances, distances[1:], strict=False))  # type: ignore[operator]
 
 
 # An ambiguous hop is resolved to the candidate nearest a neighbouring hop with a
@@ -158,8 +185,11 @@ def classify_path_origin(
     vote, nor does a hop with no located candidate.
     """
 
+    def km(c: Contact) -> float:
+        return distance_km(center_lat, center_lon, c.lat, c.lon)  # type: ignore[arg-type]
+
     def is_inside(c: Contact) -> bool:
-        return distance_km(center_lat, center_lon, c.lat, c.lon) <= radius_km  # type: ignore[arg-type]
+        return km(c) <= radius_km
 
     def names(cs: list[Contact]) -> tuple[str, ...]:
         return tuple(c.name or c.public_key[:12] for c in cs)
@@ -192,7 +222,7 @@ def classify_path_origin(
         first = per_hop[0][0]
         return PathOrigin(
             inside=is_inside(first),
-            votes=(PlacedHop(0, hops[0], is_inside(first), names([first])),),
+            votes=(PlacedHop(0, hops[0], is_inside(first), names([first]), km(first)),),
         )
 
     votes: list[PlacedHop] = []
@@ -203,11 +233,12 @@ def classify_path_origin(
         sides = [is_inside(c) for c in candidates]
         placed: PlacedHop | None = None
         if all(sides) or not any(sides):
-            placed = PlacedHop(index, hop, all(sides), names(candidates))
+            single = km(candidates[0]) if len(candidates) == 1 else None
+            placed = PlacedHop(index, hop, all(sides), names(candidates), single)
         else:
             chosen = _resolve_by_neighbours(index, candidates, per_hop)
             if chosen is not None:
-                placed = PlacedHop(index, hop, is_inside(chosen), names([chosen]))
+                placed = PlacedHop(index, hop, is_inside(chosen), names([chosen]), km(chosen))
             elif index == 0 and len(hop) >= 4:
                 # Not for 1-byte hashes: with hundreds of known repeaters one of the
                 # candidates lies inside the circle by chance far too often.
@@ -224,7 +255,11 @@ def classify_path_origin(
     if not votes:
         return None
     inside_votes = sum(1 for v in votes if v.inside)
-    return PathOrigin(inside=inside_votes * 2 > len(votes), votes=tuple(votes))
+    if inside_votes * 2 > len(votes):
+        return PathOrigin(inside=True, votes=tuple(votes))
+    if heads_out_of_circle(votes, vote_hops):
+        return PathOrigin(inside=True, votes=tuple(votes), heading_out=True)
+    return PathOrigin(inside=False, votes=tuple(votes))
 
 
 async def located_repeaters_for_hops(

@@ -139,7 +139,8 @@ function FilterRow({
 
 function verdictText(route: FilterExplainRoute): string {
   if (route.verdict === 'drop' || route.verdict === 'keep') {
-    return `${route.inside_votes} of ${route.votes} inside → ${route.verdict}`;
+    const heading = route.heading_out ? ', heading out from inside' : '';
+    return `${route.inside_votes} of ${route.votes} inside${heading} → ${route.verdict}`;
   }
   return route.note || 'no hop could be placed';
 }

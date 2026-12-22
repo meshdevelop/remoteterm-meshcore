@@ -162,6 +162,14 @@ repeaters with a known location:
 - **A repeated hash** (see section 4) counts once, at its first occurrence, and only with its inside
   candidates: it can point to the circle but never help a message escape it.
 - Hops without a located match don't vote. With no decisive hop the message is kept.
+- **Heading out from inside.** A majority "outside" is overruled when the route visibly leaves the circle: the
+  first voting hop is inside and each of the next two is further from the centre than the one before (each placed
+  on a single location; a hop with several candidates gives no direction). Unknown first hops (repeaters without a
+  location, or made-up hashes) otherwise shift the vote window to where the packet has already left a small
+  circle. Seen on 22 Dec: two unknown hops, then Amsterdam-Rijnbuurt 2.9 km, Almere 21.7 km, 63.9 km: 1 of 3
+  inside, but heading out → dropped. A route that only passes the circle comes from outside first and is kept.
+  "Why was this kept?" and the drop log say "heading out from inside". The same rule belongs in the repeater
+  firmware's geofence (`GeoFenceFilter.h`).
 
 Always let through:
 
