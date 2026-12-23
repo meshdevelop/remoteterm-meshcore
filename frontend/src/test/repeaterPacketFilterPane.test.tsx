@@ -95,11 +95,33 @@ describe('PacketFilterPane', () => {
     expect(screen.getByText('Dropped')).toBeInTheDocument();
   });
 
-  it('hides the fork rows on DMC firmware', () => {
+  it('hides the geofence and loop rows on DMC firmware without a loop check', () => {
     renderPane({ ...shed, fork_available: false, geo: null, loop: null });
     const table = screen.getByRole('table', { name: 'Packet filter drops' });
     expect(within(table).queryByText('Geofence')).not.toBeInTheDocument();
     expect(within(table).queryByText('Loop')).not.toBeInTheDocument();
+  });
+
+  it('shows the loop row on DMC firmware with its loop check, with the types', () => {
+    renderPane({
+      ...shed,
+      fork_available: false,
+      geo: null,
+      loop: {
+        enabled: true,
+        dropped: 61,
+        top_types: [
+          t(5, 'GRP_TXT', { count: 40 }),
+          t(4, 'ADVERT', { count: 15 }),
+          t(2, 'TXT_MSG', { count: 6 }),
+        ],
+      },
+    });
+    const table = screen.getByRole('table', { name: 'Packet filter drops' });
+    expect(within(table).queryByText('Geofence')).not.toBeInTheDocument();
+    const loopRow = within(table).getByText('Loop').closest('tr') as HTMLElement;
+    expect(within(loopRow).getByText('61')).toBeInTheDocument();
+    expect(within(loopRow).getByText(/GRP_TXT 40/)).toBeInTheDocument();
   });
 
   it('leaves the centre out when no circle is set', () => {
@@ -170,7 +192,6 @@ describe('PacketFilterPane', () => {
         judged: 1061,
         dropped: 573,
       },
-      loop_stats: { enabled: true, dropped: 114, top_types: [t(5, 'GRP_TXT', { count: 114 })] },
       geo_channels: 'Public',
       geo_list: 'list 6071, built 2026-12-10 14:39Z, checked 6m ago, unchanged',
       raw: {},
@@ -181,7 +202,7 @@ describe('PacketFilterPane', () => {
     expect(screen.getByText('REQ 8 · GRP_TXT 32')).toBeInTheDocument();
     expect(screen.getByText('1B 82 · 2B 0 · 3B 0 — top: GRP_TXT 66')).toBeInTheDocument();
     expect(screen.getByText('active · checked 1,061 · judged 1,061')).toBeInTheDocument();
-    expect(screen.getByText('GRP_TXT 114')).toBeInTheDocument();
+    expect(screen.queryByText('Loop top types')).not.toBeInTheDocument();
     expect(screen.getByText('GRP_TXT 20/60s')).toBeInTheDocument();
     expect(screen.getByText('none')).toBeInTheDocument();
     expect(screen.queryByText('<not fetched>')).not.toBeInTheDocument();

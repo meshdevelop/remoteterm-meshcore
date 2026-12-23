@@ -125,12 +125,6 @@ function Details({ data }: { data: RepeaterFilterDetailsResponse }) {
           <KvRow label="Geofence list" value={data.geo_list ?? <NoReply />} />
         </>
       )}
-      {data.loop_stats && data.loop_stats.top_types.length > 0 && (
-        <KvRow
-          label="Loop top types"
-          value={typeList(data.loop_stats.top_types, (t) => String(t.count))}
-        />
-      )}
     </div>
   );
 }
@@ -269,7 +263,14 @@ export function PacketFilterPane({
                 <RuleRow
                   label="Loop"
                   value={count(loop.dropped)}
-                  detail={<OnOffBadge on={loop.enabled} />}
+                  detail={
+                    <span className="inline-flex flex-wrap items-center gap-x-1.5">
+                      <OnOffBadge on={loop.enabled} />
+                      {loop.top_types.length > 0 && (
+                        <span>{typeList(loop.top_types, (t) => String(t.count))}</span>
+                      )}
+                    </span>
+                  }
                 />
               )}
             </tbody>

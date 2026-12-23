@@ -845,7 +845,6 @@ export interface RepeaterFilterDetailsResponse {
   rate_drops: FilterTypeCount[];
   rate_drops_none: boolean;
   geo_stats: FilterGeoState | null;
-  loop_stats: FilterLoopState | null;
   geo_channels: string | null;
   geo_list: string | null;
   raw: Record<string, string | null>;

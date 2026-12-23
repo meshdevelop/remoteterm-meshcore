@@ -1,7 +1,10 @@
 """Read and parse a DMC-based repeater's packet filter over the CLI.
 
 The DutchMeshCore (DMC) repeater firmware has a packet filter with a `filter`
-admin CLI; the meshdevelop fork adds `filter geo` and `filter loop`. This module
+admin CLI; the meshdevelop fork adds `filter geo`. `filter loop` (the loop check)
+was the fork's until DMC built its own on 18 Dec 2026; the fork uses DMC's since
+then. Both reply formats are parsed, as repeaters on older firmware stay around.
+This module
 holds the fixed, read-only command sets the Packet Filter pane sends and turns
 the replies into typed responses.
 
@@ -35,7 +38,9 @@ FILTER_BASIC_COMMANDS: list[tuple[str, str]] = [
     ("filter stats air", "filter stats air"),
     ("filter stats hops", "filter stats hops"),
     ("filter geo", "filter geo"),
-    ("filter loop", "filter loop"),
+    # Not `filter loop`: DMC's reply to that has no count. `filter stats loop` has
+    # on/off, the total and the types on every firmware.
+    ("filter stats loop", "filter stats loop"),
 ]
 # Fetched only when the user asks for more details.
 FILTER_DETAIL_COMMANDS: list[tuple[str, str]] = [
@@ -45,7 +50,6 @@ FILTER_DETAIL_COMMANDS: list[tuple[str, str]] = [
     ("filter rate", "filter rate"),
     ("filter stats rate", "filter stats rate"),
     ("filter stats geo", "filter stats geo"),
-    ("filter stats loop", "filter stats loop"),
     ("filter geo channel", "filter geo channel"),
     ("filter geo list", "filter geo list"),
 ]
@@ -226,27 +230,31 @@ def parse_geo(status_reply: str | None, stats_reply: str | None) -> FilterGeoSta
     return geo if matched else None
 
 
-def parse_loop(status_reply: str | None, stats_reply: str | None) -> FilterLoopState | None:
-    """`filter loop` + `filter stats loop` (fork firmware)."""
-    status = _clean(status_reply)
-    stats = _clean(stats_reply)
-    loop = FilterLoopState()
-    matched = False
+def parse_loop(reply: str | None) -> FilterLoopState | None:
+    """`filter stats loop`, in DMC's format (since 18 Dec 2026) or the older fork's.
 
-    if status and (m := re.match(r"^Loop: (on|off), dropped (\d+)", status)):
-        matched = True
-        loop.enabled = m.group(1) == "on"
-        loop.dropped = int(m.group(2))
-
-    if stats and (
-        m := re.match(r"^Loop stats: (on|off), (?:would drop|dropped) (\d+)(?:, top (.*))?", stats)
-    ):
-        matched = True
-        loop.enabled = m.group(1) == "on"
-        loop.dropped = int(m.group(2))
-        loop.top_types = _type_pairs(m.group(3) or "")
-
-    return loop if matched else None
+    None when nothing matches: firmware without a loop check answers with a command
+    error or, for `filter stats loop`, with the `filter stats` help text.
+    """
+    text = _clean(reply)
+    if text is None:
+        return None
+    # DMC, and the fork from 217acca on
+    if m := re.match(r"^Filter: loop check (on|off)(?:, no loops dropped)?\s*$", text):
+        return FilterLoopState(enabled=m[1] == "on", dropped=0)
+    if m := re.match(r"^Loop check (on|off): dropped (\d+)", text):
+        types = re.search(r"^\s*Types:(.*)$", text, re.MULTILINE)
+        return FilterLoopState(
+            enabled=m[1] == "on",
+            dropped=int(m[2]),
+            top_types=_type_pairs(types[1]) if types else [],
+        )
+    # fork up to rmb-v1.19.0.6 / 43fad02
+    if m := re.match(r"^Loop stats: (on|off), (?:would drop|dropped) (\d+)(?:, top (.*))?", text):
+        return FilterLoopState(
+            enabled=m[1] == "on", dropped=int(m[2]), top_types=_type_pairs(m[3] or "")
+        )
+    return None
 
 
 def parse_saved_airtime(reply: str | None) -> int | None:
@@ -268,10 +276,11 @@ def build_filter_response(raw: dict[str, str | None]) -> RepeaterFilterResponse:
         return RepeaterFilterResponse(supported=supported, raw=cleaned, truncated=truncated)
 
     enabled, dry_run, totals = parse_summary(raw.get("filter"))
-    fork_replies = [raw.get(cmd) for cmd in ("filter geo", "filter loop")]
-    if any(is_command_error(reply) for reply in fork_replies):
+    # The geofence is the fork's own; the loop check is DMC's too since 18 Dec 2026.
+    geo_reply = raw.get("filter geo")
+    if is_command_error(geo_reply):
         fork_available: bool | None = False
-    elif any(reply is not None for reply in fork_replies):
+    elif geo_reply is not None:
         fork_available = True
     else:
         fork_available = None
@@ -285,7 +294,7 @@ def build_filter_response(raw: dict[str, str | None]) -> RepeaterFilterResponse:
         hop_drops=parse_hop_drops(raw.get("filter stats hops")),
         fork_available=fork_available,
         geo=None if fork_available is False else parse_geo(raw.get("filter geo"), None),
-        loop=None if fork_available is False else parse_loop(raw.get("filter loop"), None),
+        loop=parse_loop(raw.get("filter stats loop")),
         raw=cleaned,
         truncated=truncated,
     )
@@ -333,7 +342,6 @@ def build_filter_details(raw: dict[str, str | None]) -> RepeaterFilterDetailsRes
         rate_drops=parse_rate_drops(raw.get("filter stats rate")),
         rate_drops_none="no rate drops" in (cleaned.get("filter stats rate") or "").lower(),
         geo_stats=parse_geo(None, raw.get("filter stats geo")),
-        loop_stats=parse_loop(None, raw.get("filter stats loop")),
         geo_channels=channels[1].strip() if channels else None,
         geo_list=geo_list[1].strip() if geo_list else None,
         raw=cleaned,
