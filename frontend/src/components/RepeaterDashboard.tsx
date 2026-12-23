@@ -194,6 +194,13 @@ export function RepeaterDashboard({
   // After panes or console commands ran, re-read the LAN state: a dropped session
   // falls back to LoRa on the server, and the bar should say so.
   const lanBusy = anyLoading || consoleLoading;
+
+  // While a LoRa round trip decides how commands will go (the LAN session being
+  // opened, or a login retry from the banner), the panes wait: clicking one would
+  // only queue behind it. Until the LAN setting has been read, clicks wait too but
+  // nothing greys, so repeaters without LAN don't flicker.
+  const panesGreyed = lan.connecting || (loggedIn && loginLoading);
+  const panesWaiting = panesGreyed || lan.status === null;
   const lanWasBusyRef = useRef(false);
   const refreshLan = lan.refresh;
   useEffect(() => {
@@ -260,7 +267,7 @@ export function RepeaterDashboard({
               variant="outline"
               size="sm"
               onClick={loadAll}
-              disabled={anyLoading}
+              disabled={anyLoading || panesWaiting}
               className="h-7 px-2 text-[0.6875rem] leading-none border-success text-success hover:bg-success/10 hover:text-success sm:h-8 sm:px-3 sm:text-xs"
             >
               {anyLoading ? 'Loading...' : 'Load All'}
@@ -384,110 +391,117 @@ export function RepeaterDashboard({
               />
             )}
             <RepeaterLanBar lan={lan} />
-            {/* Top row: Telemetry + Radio Settings | Node Info + Neighbors */}
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-stretch">
-              <div className="flex flex-col gap-4">
-                <NodeInfoPane
-                  data={paneData.nodeInfo}
-                  state={paneStates.nodeInfo}
-                  onRefresh={() => refreshPane('nodeInfo')}
-                  disabled={anyLoading}
-                />
-                <TelemetryPane
-                  data={paneData.status}
-                  lna={paneData.radioSettings?.lna}
-                  state={paneStates.status}
-                  onRefresh={() => refreshPane('status')}
-                  disabled={anyLoading}
-                />
-                <RadioSettingsPane
-                  data={paneData.radioSettings}
-                  state={paneStates.radioSettings}
-                  onRefresh={() => refreshPane('radioSettings')}
-                  disabled={anyLoading}
-                  advertData={paneData.advertIntervals}
-                  advertState={paneStates.advertIntervals}
-                  onRefreshAdvert={() => refreshPane('advertIntervals')}
-                />
-                <LppTelemetryPane
-                  data={paneData.lppTelemetry}
-                  state={paneStates.lppTelemetry}
-                  onRefresh={() => refreshPane('lppTelemetry')}
-                  disabled={anyLoading}
-                />
+            <div
+              data-testid="repeater-panes"
+              className={cn('space-y-4 transition-opacity', panesGreyed && 'opacity-50')}
+              inert={panesWaiting}
+              aria-busy={panesGreyed || undefined}
+            >
+              {/* Top row: Telemetry + Radio Settings | Node Info + Neighbors */}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-stretch">
+                <div className="flex flex-col gap-4">
+                  <NodeInfoPane
+                    data={paneData.nodeInfo}
+                    state={paneStates.nodeInfo}
+                    onRefresh={() => refreshPane('nodeInfo')}
+                    disabled={anyLoading}
+                  />
+                  <TelemetryPane
+                    data={paneData.status}
+                    lna={paneData.radioSettings?.lna}
+                    state={paneStates.status}
+                    onRefresh={() => refreshPane('status')}
+                    disabled={anyLoading}
+                  />
+                  <RadioSettingsPane
+                    data={paneData.radioSettings}
+                    state={paneStates.radioSettings}
+                    onRefresh={() => refreshPane('radioSettings')}
+                    disabled={anyLoading}
+                    advertData={paneData.advertIntervals}
+                    advertState={paneStates.advertIntervals}
+                    onRefreshAdvert={() => refreshPane('advertIntervals')}
+                  />
+                  <LppTelemetryPane
+                    data={paneData.lppTelemetry}
+                    state={paneStates.lppTelemetry}
+                    onRefresh={() => refreshPane('lppTelemetry')}
+                    disabled={anyLoading}
+                  />
+                </div>
+                <div className="flex min-h-0 flex-col gap-4">
+                  <NeighborsPane
+                    data={paneData.neighbors}
+                    state={paneStates.neighbors}
+                    onRefresh={() => refreshPane('neighbors')}
+                    disabled={anyLoading}
+                    repeaterContact={contact}
+                    contacts={contacts}
+                    nodeInfo={paneData.nodeInfo}
+                    nodeInfoState={paneStates.nodeInfo}
+                    repeaterName={conversation.name}
+                  />
+                </div>
               </div>
-              <div className="flex min-h-0 flex-col gap-4">
-                <NeighborsPane
-                  data={paneData.neighbors}
-                  state={paneStates.neighbors}
-                  onRefresh={() => refreshPane('neighbors')}
-                  disabled={anyLoading}
-                  repeaterContact={contact}
-                  contacts={contacts}
-                  nodeInfo={paneData.nodeInfo}
-                  nodeInfoState={paneStates.nodeInfo}
-                  repeaterName={conversation.name}
-                />
+
+              {/* Remaining panes: ACL + Regions | Owner Info + Actions */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="flex flex-col gap-4">
+                  <AclPane
+                    data={paneData.acl}
+                    state={paneStates.acl}
+                    onRefresh={() => refreshPane('acl')}
+                    disabled={anyLoading}
+                  />
+                  <RegionsPane
+                    data={paneData.regions}
+                    state={paneStates.regions}
+                    onRefresh={() => refreshPane('regions')}
+                    disabled={anyLoading}
+                  />
+                  <PacketFilterPane
+                    data={paneData.filter}
+                    state={paneStates.filter}
+                    onRefresh={() => refreshPane('filter')}
+                    disabled={anyLoading}
+                    details={paneData.filterDetails}
+                    detailsState={paneStates.filterDetails}
+                    onLoadDetails={() => refreshPane('filterDetails')}
+                  />
+                </div>
+                <div className="flex flex-col gap-4">
+                  <OwnerInfoPane
+                    data={paneData.ownerInfo}
+                    state={paneStates.ownerInfo}
+                    onRefresh={() => refreshPane('ownerInfo')}
+                    disabled={anyLoading}
+                  />
+                  <ActionsPane
+                    onSendZeroHopAdvert={sendZeroHopAdvert}
+                    onSendFloodAdvert={sendFloodAdvert}
+                    onSyncClock={syncClock}
+                    onReboot={rebootRepeater}
+                    consoleLoading={consoleLoading}
+                  />
+                </div>
               </div>
+
+              {/* Console — full width */}
+              <ConsolePane
+                history={consoleHistory}
+                loading={consoleLoading}
+                onSend={sendConsoleCommand}
+              />
+
+              {/* Telemetry history chart — full width, below console */}
+              <TelemetryHistoryPane
+                entries={telemetryHistory}
+                publicKey={conversation.id}
+                contacts={contacts}
+                trackedTelemetryRepeaters={trackedTelemetryRepeaters}
+                onToggleTrackedTelemetry={onToggleTrackedTelemetry}
+              />
             </div>
-
-            {/* Remaining panes: ACL + Regions | Owner Info + Actions */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="flex flex-col gap-4">
-                <AclPane
-                  data={paneData.acl}
-                  state={paneStates.acl}
-                  onRefresh={() => refreshPane('acl')}
-                  disabled={anyLoading}
-                />
-                <RegionsPane
-                  data={paneData.regions}
-                  state={paneStates.regions}
-                  onRefresh={() => refreshPane('regions')}
-                  disabled={anyLoading}
-                />
-                <PacketFilterPane
-                  data={paneData.filter}
-                  state={paneStates.filter}
-                  onRefresh={() => refreshPane('filter')}
-                  disabled={anyLoading}
-                  details={paneData.filterDetails}
-                  detailsState={paneStates.filterDetails}
-                  onLoadDetails={() => refreshPane('filterDetails')}
-                />
-              </div>
-              <div className="flex flex-col gap-4">
-                <OwnerInfoPane
-                  data={paneData.ownerInfo}
-                  state={paneStates.ownerInfo}
-                  onRefresh={() => refreshPane('ownerInfo')}
-                  disabled={anyLoading}
-                />
-                <ActionsPane
-                  onSendZeroHopAdvert={sendZeroHopAdvert}
-                  onSendFloodAdvert={sendFloodAdvert}
-                  onSyncClock={syncClock}
-                  onReboot={rebootRepeater}
-                  consoleLoading={consoleLoading}
-                />
-              </div>
-            </div>
-
-            {/* Console — full width */}
-            <ConsolePane
-              history={consoleHistory}
-              loading={consoleLoading}
-              onSend={sendConsoleCommand}
-            />
-
-            {/* Telemetry history chart — full width, below console */}
-            <TelemetryHistoryPane
-              entries={telemetryHistory}
-              publicKey={conversation.id}
-              contacts={contacts}
-              trackedTelemetryRepeaters={trackedTelemetryRepeaters}
-              onToggleTrackedTelemetry={onToggleTrackedTelemetry}
-            />
           </div>
         )}
       </div>
