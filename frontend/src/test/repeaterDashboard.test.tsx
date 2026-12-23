@@ -258,11 +258,13 @@ describe('RepeaterDashboard', () => {
     expect(screen.getByText('Load All')).toBeInTheDocument();
   });
 
-  it('calls loadAll when Load All button is clicked', () => {
+  it('calls loadAll when Load All button is clicked', async () => {
     mockHook.loggedIn = true;
 
     render(<RepeaterDashboard {...defaultProps} />);
 
+    // Enabled once the LAN setting has been read
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Load All' })).toBeEnabled());
     fireEvent.click(screen.getByText('Load All'));
     expect(mockHook.loadAll).toHaveBeenCalledTimes(1);
   });
@@ -1099,6 +1101,65 @@ describe('RepeaterDashboard', () => {
       await deferred.promise;
 
       expect(screen.getByText('1 samples')).toBeInTheDocument();
+    });
+  });
+
+  describe('panes while a LoRa round trip is running', () => {
+    it('greys and blocks the panes while the LAN session opens', async () => {
+      mockHook.loggedIn = true;
+      let finish: (value: RepeaterLanStatus) => void = () => {};
+      vi.mocked(api.getRepeaterLan).mockResolvedValue({ ...LAN_OFF, enabled: true });
+      vi.mocked(api.connectRepeaterLan).mockReturnValueOnce(
+        new Promise<RepeaterLanStatus>((resolve) => {
+          finish = resolve;
+        })
+      );
+      render(<RepeaterDashboard {...defaultProps} />);
+
+      expect(await screen.findByText('Connecting (over LoRa)…')).toBeInTheDocument();
+      const panes = screen.getByTestId('repeater-panes');
+      expect(panes).toHaveClass('opacity-50');
+      expect(panes).toHaveAttribute('inert');
+      expect(panes).toHaveAttribute('aria-busy', 'true');
+      expect(screen.getByRole('button', { name: 'Load All' })).toBeDisabled();
+
+      finish(LAN_CONNECTED);
+      expect(await screen.findByText('Commands via Wi-Fi, 192.168.18.58')).toBeInTheDocument();
+      expect(panes).not.toHaveClass('opacity-50');
+      expect(panes).not.toHaveAttribute('inert');
+      expect(panes).not.toHaveAttribute('aria-busy');
+      expect(screen.getByRole('button', { name: 'Load All' })).toBeEnabled();
+    });
+
+    it('blocks clicks without greying until the LAN setting is read', async () => {
+      mockHook.loggedIn = true;
+      let answer: (value: RepeaterLanStatus) => void = () => {};
+      vi.mocked(api.getRepeaterLan).mockReturnValueOnce(
+        new Promise<RepeaterLanStatus>((resolve) => {
+          answer = resolve;
+        })
+      );
+      render(<RepeaterDashboard {...defaultProps} />);
+
+      const panes = screen.getByTestId('repeater-panes');
+      expect(panes).toHaveAttribute('inert');
+      expect(panes).not.toHaveClass('opacity-50');
+
+      answer(LAN_OFF);
+      expect(await screen.findByRole('checkbox', { name: /Use LAN/ })).toBeInTheDocument();
+      expect(panes).not.toHaveAttribute('inert');
+      expect(panes).not.toHaveClass('opacity-50');
+    });
+
+    it('greys the panes during a login retry', async () => {
+      mockHook.loggedIn = true;
+      mockHook.loginLoading = true;
+      render(<RepeaterDashboard {...defaultProps} />);
+
+      await screen.findByRole('checkbox', { name: /Use LAN/ });
+      const panes = screen.getByTestId('repeater-panes');
+      expect(panes).toHaveClass('opacity-50');
+      expect(panes).toHaveAttribute('inert');
     });
   });
 

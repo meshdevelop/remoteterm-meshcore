@@ -379,6 +379,11 @@ and no LPP sensors are attached to that history snapshot. Neighbors, ACL and LPP
 without a usable CLI equivalent (a CLI reply is at most 160 characters) and stay on LoRa, as do
 `clock sync`, `get acl`, `log` and `start ota`, which the portal refuses. Any failure falls back to LoRa.
 
+While the session is being opened ("Connecting (over LoRa)…"), and while a login retry from the banner runs, the panes,
+console and actions below the bar are greyed out and can't be clicked, and Load All is disabled: a click would only wait
+behind that LoRa round trip. Results from before stay readable. In the moment before the switch's setting has been read
+from the server, clicks wait too but nothing greys, so repeaters with the switch off don't flicker.
+
 The session is closed on logout, on leaving the dashboard or closing the page, and after 20 minutes without use.
 `stop webconfig` is then sent over LoRa, also when the portal was already running (with the switch on, RemoteTerm
 manages the portal; a portal page open in a browser stops with it). Typing `start ota` in the console (it needs port 80,
