@@ -35,10 +35,11 @@ pull requests, each section below is written so it can be used as the body of an
 | 20 | Fixes after merging upstream 3.31.0 | always on | [→](#20-fixes-after-merging-upstream-3310) |
 | 21 | Switching between this fork and upstream: separate migration track | always on | [→](#21-switching-between-this-fork-and-upstream) |
 | 22 | Debug flags in the Telemetry pane spelled out | always on | [→](#22-debug-flags-spelled-out) |
+| 23 | Messages read in the open conversation stay read after a refresh | always on | [→](#23-messages-read-in-the-open-conversation) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from sections 9 (restart behaviour),
-10 – 13, 15, 16, 18 – 20 and 22.
+10 – 13, 15, 16, 18 – 20, 22 and 23.
 
 ### Fit with upstream's guiding principles
 
@@ -469,6 +470,15 @@ each set bit, e.g. `8 (radio watchdog)`, with a tooltip explaining each one. The
 
 Other bits show as `bit N`. Code: `frontend/src/utils/repeaterErrorFlags.ts`.
 
+## 23. Messages read in the open conversation
+
+The server keeps a "read until" time per channel and contact, and counts everything after it as unread. Upstream sends
+"mark as read" only when a conversation is opened, so messages that arrived while it was already open (shown as read,
+without a badge) came back as unread after a refresh. Now a new incoming message in the open conversation also marks it
+read on the server: at most one call every 3 s per conversation, plus one after the last message of a burst. Own
+messages, messages in other conversations and muted channels are left alone. Code: `markReadOnServer` in
+`frontend/src/hooks/useUnreadCounts.ts`.
+
 ## Suggested upstream issues
 
 Upstream prefers small, comprehensible changes, so these could be filed as separate issues, roughly in this
@@ -491,5 +501,6 @@ order (later ones build on earlier ones):
 13. Visualizer legend as its own option (section 18)
 14. LNA status (section 16) and repeater CLI over the LAN (section 17) — only useful with repeater firmware that
     has `get radio.fem.rxgain` or the web config portal
+15. Messages read in the open conversation coming back unread after a refresh (section 23) — a bug fix
 
 Each issue can link to the relevant commits in this fork as a reference implementation.

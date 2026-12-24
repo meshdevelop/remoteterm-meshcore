@@ -9,7 +9,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-import { useUnreadCounts } from '../hooks/useUnreadCounts';
+import { MARK_READ_THROTTLE_MS, useUnreadCounts } from '../hooks/useUnreadCounts';
 import type { Channel, Contact, Conversation, Message } from '../types';
 import { getStateKey } from '../utils/conversationState';
 
@@ -552,6 +552,97 @@ describe('useUnreadCounts', () => {
     expect(result.current.unreadCounts[getStateKey('channel', CHANNEL_KEY)]).toBeUndefined();
     expect(result.current.lastMessageTimes[getStateKey('contact', CONTACT_KEY)]).toBe(1700002000);
     expect(result.current.lastMessageTimes[getStateKey('channel', CHANNEL_KEY)]).toBe(1700002001);
+  });
+
+  describe('messages arriving in the open conversation', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function ready() {
+      const mocks = await getMockedApi();
+      const hook = renderWith({});
+      await act(async () => {
+        await vi.waitFor(() => expect(mocks.getUnreads).toHaveBeenCalled());
+      });
+      mocks.markChannelRead.mockClear();
+      mocks.markContactRead.mockClear();
+      vi.useFakeTimers();
+      return { mocks, result: hook.result, unmount: hook.unmount };
+    }
+
+    function arrive(
+      result: { current: ReturnType<typeof useUnreadCounts> },
+      id: number,
+      extra: Partial<Message> & { active?: boolean; isNew?: boolean } = {}
+    ) {
+      const { active = true, isNew = true, ...fields } = extra;
+      act(() => {
+        result.current.recordMessageEvent({
+          msg: makeMessage({ id, type: 'CHAN', conversation_key: CHANNEL_KEY, ...fields }),
+          activeConversation: active,
+          isNewMessage: isNew,
+        });
+      });
+    }
+
+    it('marks the open channel read on the server', async () => {
+      const { mocks, result } = await ready();
+      arrive(result, 1);
+      expect(mocks.markChannelRead).toHaveBeenCalledTimes(1);
+      expect(mocks.markChannelRead).toHaveBeenCalledWith(CHANNEL_KEY);
+    });
+
+    it('marks the open contact read on the server', async () => {
+      const { mocks, result } = await ready();
+      arrive(result, 1, { type: 'PRIV', conversation_key: CONTACT_KEY });
+      expect(mocks.markContactRead).toHaveBeenCalledWith(CONTACT_KEY);
+      expect(mocks.markChannelRead).not.toHaveBeenCalled();
+    });
+
+    it('sends at most one call per window, plus one after the last message', async () => {
+      const { mocks, result } = await ready();
+      arrive(result, 1);
+      arrive(result, 2);
+      arrive(result, 3);
+      expect(mocks.markChannelRead).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        vi.advanceTimersByTime(MARK_READ_THROTTLE_MS);
+      });
+      expect(mocks.markChannelRead).toHaveBeenCalledTimes(2);
+
+      act(() => {
+        vi.advanceTimersByTime(MARK_READ_THROTTLE_MS);
+      });
+      expect(mocks.markChannelRead).toHaveBeenCalledTimes(2);
+
+      arrive(result, 4);
+      expect(mocks.markChannelRead).toHaveBeenCalledTimes(3);
+    });
+
+    it('leaves other conversations, own messages and replays alone', async () => {
+      const { mocks, result } = await ready();
+      arrive(result, 1, { active: false });
+      arrive(result, 2, { outgoing: true });
+      arrive(result, 3, { isNew: false });
+      act(() => {
+        vi.advanceTimersByTime(MARK_READ_THROTTLE_MS);
+      });
+      expect(mocks.markChannelRead).not.toHaveBeenCalled();
+      expect(mocks.markContactRead).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing more after unmounting', async () => {
+      const { mocks, result, unmount } = await ready();
+      arrive(result, 1);
+      arrive(result, 2);
+      unmount();
+      act(() => {
+        vi.advanceTimersByTime(MARK_READ_THROTTLE_MS);
+      });
+      expect(mocks.markChannelRead).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('seeds the first-unread boundary when a conversation goes unread over the socket', async () => {

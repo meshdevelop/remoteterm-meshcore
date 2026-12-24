@@ -10,6 +10,9 @@ import {
 import type { Channel, Contact, Conversation, Message, UnreadCounts } from '../types';
 import { takePrefetchOrFetch } from '../prefetch';
 
+/** Shortest gap between mark-read calls for messages arriving in the open conversation */
+export const MARK_READ_THROTTLE_MS = 3000;
+
 type UnreadTrackedConversation = Conversation & { type: 'channel' | 'contact' };
 
 function isUnreadTrackedConversation(
@@ -173,6 +176,50 @@ export function useUnreadCounts(
     }
   }, [readableType, readableId]);
 
+  // Messages arriving in the open conversation never get a badge, but the server
+  // only learned the conversation was read when it was opened: after a refresh,
+  // everything that came in since then showed as unread again. So tell the server
+  // again, at most once per MARK_READ_THROTTLE_MS per conversation, with a final
+  // one after the last message of a burst.
+  const markReadTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const markReadPendingRef = useRef(new Set<string>());
+  useEffect(() => {
+    const timers = markReadTimersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+  const markReadOnServer = useCallback((type: 'channel' | 'contact', id: string) => {
+    const key = getStateKey(type, id);
+    const timers = markReadTimersRef.current;
+    const pending = markReadPendingRef.current;
+    if (timers.has(key)) {
+      pending.add(key);
+      return;
+    }
+    const send = () => {
+      const call = type === 'channel' ? api.markChannelRead(id) : api.markContactRead(id);
+      call.catch((err) => {
+        console.error(`Failed to mark ${type} as read on server:`, err);
+      });
+    };
+    const startWindow = () => {
+      timers.set(
+        key,
+        setTimeout(() => {
+          timers.delete(key);
+          if (pending.delete(key)) {
+            send();
+            startWindow();
+          }
+        }, MARK_READ_THROTTLE_MS)
+      );
+    };
+    send();
+    startWindow();
+  }, []);
+
   const incrementUnread = useCallback(
     (stateKey: string, messageId: number, hasMention?: boolean) => {
       setUnreadCounts((prev) => ({
@@ -226,9 +273,11 @@ export function useUnreadCounts(
 
       if (!isActiveConversation && !msg.outgoing && isNewMessage) {
         incrementUnread(stateKey, msg.id, hasMention);
+      } else if (isActiveConversation && !msg.outgoing && isNewMessage && msg.conversation_key) {
+        markReadOnServer(msg.type === 'CHAN' ? 'channel' : 'contact', msg.conversation_key);
       }
     },
-    [incrementUnread]
+    [incrementUnread, markReadOnServer]
   );
 
   const renameConversationState = useCallback((oldStateKey: string, newStateKey: string) => {
