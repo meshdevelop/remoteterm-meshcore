@@ -1017,7 +1017,7 @@ export const Sidebar = memo(function Sidebar({
       </div>
 
       {/* List */}
-      <div className="flex-1 min-h-0 overflow-y-auto [contain:layout_paint]">
+      <div className="flex-1 min-h-0 overflow-y-auto">
         <div className="px-3 py-2 border-b border-border/60">
           <div className="relative min-w-0">
             <Input

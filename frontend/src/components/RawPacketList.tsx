@@ -205,7 +205,7 @@ export const RawPacketList = memo(function RawPacketList({
 
   if (packets.length === 0) {
     return (
-      <div className="h-full overflow-y-auto p-5 text-center text-muted-foreground [contain:layout_paint]">
+      <div className="h-full overflow-y-auto p-5 text-center text-muted-foreground">
         {emptyMessage}
       </div>
     );
@@ -229,10 +229,7 @@ export const RawPacketList = memo(function RawPacketList({
   }
 
   return (
-    <div
-      className="h-full overflow-y-auto p-4 flex flex-col gap-2 [contain:layout_paint]"
-      ref={listRef}
-    >
+    <div className="h-full overflow-y-auto p-4 flex flex-col gap-2" ref={listRef}>
       {sortedPackets.map((packet) => (
         <PacketCard
           key={getRawPacketObservationKey(packet)}

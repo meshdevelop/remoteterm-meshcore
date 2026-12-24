@@ -36,10 +36,11 @@ pull requests, each section below is written so it can be used as the body of an
 | 21 | Switching between this fork and upstream: separate migration track | always on | [→](#21-switching-between-this-fork-and-upstream) |
 | 22 | Debug flags in the Telemetry pane spelled out | always on | [→](#22-debug-flags-spelled-out) |
 | 23 | Messages read in the open conversation stay read after a refresh | always on | [→](#23-messages-read-in-the-open-conversation) |
+| 24 | No CSS containment on scroll areas (Safari drifting sidebar) | always on | [→](#24-no-css-containment-on-scroll-areas) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from sections 9 (restart behaviour),
-10 – 13, 15, 16, 18 – 20, 22 and 23.
+10 – 13, 15, 16, 18 – 20 and 22 – 24.
 
 ### Fit with upstream's guiding principles
 
@@ -479,6 +480,16 @@ read on the server: at most one call every 3 s per conversation, plus one after 
 messages, messages in other conversations and muted channels are left alone. Code: `markReadOnServer` in
 `frontend/src/hooks/useUnreadCounts.ts`.
 
+## 24. No CSS containment on scroll areas
+
+Upstream gives seven scroll areas the performance hint `contain: layout paint` (Tailwind `[contain:layout_paint]`): the
+sidebar, the `AppShell` panel, Settings, and the raw packet list, feed and detail views. In Safari on macOS the sidebar
+then drifted: after scrolling, and with every character typed in a chat, the list was drawn a little higher while the
+clickable rows stayed where they were, so the hover highlight landed further and further from the pointer until a
+refresh. Removing the hint in Safari's inspector stopped it. The hint is removed in all seven places. Other browsers
+draw the same; they just lose a small layout saving that lists of this size don't need. Nothing positioned inside these
+areas relied on the containment.
+
 ## Suggested upstream issues
 
 Upstream prefers small, comprehensible changes, so these could be filed as separate issues, roughly in this
@@ -502,5 +513,6 @@ order (later ones build on earlier ones):
 14. LNA status (section 16) and repeater CLI over the LAN (section 17) — only useful with repeater firmware that
     has `get radio.fem.rxgain` or the web config portal
 15. Messages read in the open conversation coming back unread after a refresh (section 23) — a bug fix
+16. Safari drifting sidebar: drop `contain: layout paint` from the scroll areas (section 24) — a bug fix
 
 Each issue can link to the relevant commits in this fork as a reference implementation.
