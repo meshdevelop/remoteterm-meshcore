@@ -34,10 +34,11 @@ pull requests, each section below is written so it can be used as the body of an
 | 19 | Quieter, more accurate meshcore log lines | always on | [→](#19-meshcore-log-lines) |
 | 20 | Fixes after merging upstream 3.31.0 | always on | [→](#20-fixes-after-merging-upstream-3310) |
 | 21 | Switching between this fork and upstream: separate migration track | always on | [→](#21-switching-between-this-fork-and-upstream) |
+| 22 | Debug flags in the Telemetry pane spelled out | always on | [→](#22-debug-flags-spelled-out) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from sections 9 (restart behaviour),
-10 – 13, 15, 16 and 18 – 20.
+10 – 13, 15, 16, 18 – 20 and 22.
 
 ### Fit with upstream's guiding principles
 
@@ -450,6 +451,23 @@ counter (table `fork_schema_version`), run after upstream's. Earlier versions of
 which made a database from statico's RemoteTerm skip some of the fork's migrations; such databases are converted once
 on the first start, without running anything again. Details for developers: "Notes for merging" above and
 `app/migrations/fork/__init__.py`.
+
+## 22. Debug flags spelled out
+
+The Telemetry pane's last row, **Debug Flags**, is the firmware's set of error bits (`err_events`, which RemoteTerm
+calls `full_events` after its old name). A bit stays set until the repeater reboots or gets `clear stats`, so the row
+says that something happened since then, not how often. Upstream shows only the number; this fork adds the meaning of
+each set bit, e.g. `8 (radio watchdog)`, with a tooltip explaining each one. The bits (MeshCore's `src/Dispatcher.h`):
+
+| Bit | Shown as | Meaning |
+|-----|----------|---------|
+| 1 | pool full | a packet was dropped: no packet buffer free |
+| 2 | channel busy | the channel stayed busy too long before a send (CAD timeout) |
+| 4 | RX start timeout | the radio was out of receive mode for over 8 s |
+| 8 | radio watchdog | no radio activity for longer than the watchdog time (5 min by default, observer builds only), so the radio was restarted; a quiet night can do this |
+| 256 | role-specific | repeater: an admin CLI message with invalid text |
+
+Other bits show as `bit N`. Code: `frontend/src/utils/repeaterErrorFlags.ts`.
 
 ## Suggested upstream issues
 
