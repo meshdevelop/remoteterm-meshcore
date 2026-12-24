@@ -56,6 +56,7 @@ frontend/src/
 │   ├── useConversationNavigation.ts # Search target, selection reset, and info-pane navigation state
 │   ├── useConversationMessages.ts  # Conversation timeline loading, cache restore, jump-target loading, pagination, dedup, pending ACK buffering
 │   ├── useUnreadCounts.ts          # Unread counters, mentions, recent-sort timestamps
+│   ├── useSafariScrollResync.ts    # Safari only: redraw the sidebar list after window switches / scrolling (drift workaround)
 │   ├── useRealtimeAppState.ts      # WebSocket event application and reconnect recovery
 │   ├── useAppShell.ts              # App-shell view state (settings/sidebar/modals/cracker)
 │   ├── useRepeaterDashboard.ts      # Repeater dashboard state (login, panes, console, retries)

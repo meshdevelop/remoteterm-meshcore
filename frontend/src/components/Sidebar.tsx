@@ -47,6 +47,7 @@ import {
   getShowRepeaterTemperature,
 } from '../utils/repeaterSidebarTelemetry';
 import { useDistanceUnit } from '../contexts/DistanceUnitContext';
+import { useSafariScrollResync } from '../hooks/useSafariScrollResync';
 import { api } from '../api';
 import { ContactAvatar } from './ContactAvatar';
 import { Input } from './ui/input';
@@ -234,6 +235,8 @@ export const Sidebar = memo(function Sidebar({
   const [roomsCollapsed, setRoomsCollapsed] = useState(initialCollapsedState.rooms);
   const [repeatersCollapsed, setRepeatersCollapsed] = useState(initialCollapsedState.repeaters);
   const collapseSnapshotRef = useRef<CollapseState | null>(null);
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  useSafariScrollResync(listScrollRef);
   // Thousands of rows make every layout (even a keystroke elsewhere) slow in
   // WebKit, so big sections render in pages.
   const [sectionRowLimits, setSectionRowLimits] = useState<Record<string, number>>({});
@@ -1017,7 +1020,7 @@ export const Sidebar = memo(function Sidebar({
       </div>
 
       {/* List */}
-      <div className="flex-1 min-h-0 overflow-y-auto">
+      <div ref={listScrollRef} className="flex-1 min-h-0 overflow-y-auto">
         <div className="px-3 py-2 border-b border-border/60">
           <div className="relative min-w-0">
             <Input

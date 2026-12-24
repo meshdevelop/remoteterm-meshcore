@@ -38,10 +38,11 @@ pull requests, each section below is written so it can be used as the body of an
 | 23 | Messages read in the open conversation stay read after a refresh | always on | [→](#23-messages-read-in-the-open-conversation) |
 | 24 | No CSS containment on scroll areas (Safari drifting sidebar) | always on | [→](#24-no-css-containment-on-scroll-areas) |
 | 25 | Message box sized by the browser (Safari sidebar creeping while typing) | browsers with `field-sizing` | [→](#25-message-box-sized-by-the-browser) |
+| 26 | Safari: sidebar redrawn after window switches and scrolling | Safari only | [→](#26-safari-sidebar-redrawn-after-window-switches-and-scrolling) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from sections 9 (restart behaviour),
-10 – 13, 15, 16, 18 – 20 and 22 – 25.
+10 – 13, 15, 16, 18 – 20 and 22 – 26.
 
 ### Fit with upstream's guiding principles
 
@@ -500,6 +501,16 @@ CSS `field-sizing: content` (Safari 26.2+, Chrome 123+, Firefox 152+) now size t
 40–160 px, and the script only runs in older browsers. Tested in Safari: with the browser sizing the box, the sidebar's
 scroll position no longer changes while typing. Code: `supportsFieldSizing()` in
 `frontend/src/components/MessageInput.tsx`.
+
+## 26. Safari: sidebar redrawn after window switches and scrolling
+
+Sections 24 and 25 removed two triggers of the drifting sidebar in Safari, but it still happened, for example after
+switching between windows a few times: the hover highlight ended up rows away from the pointer until a reload. The cause
+is still unknown, so this is a workaround for the symptom. In Safari only, the sidebar's list is redrawn from scratch
+when the window becomes active or visible again, and 250 ms after scrolling stops: its scroll position is moved by a
+pixel and back, and it gets its own compositing layer (`will-change: transform`) for one frame. That should snap the
+drawing back under the pointer, as a reload does. Other browsers are left alone. Code:
+`frontend/src/hooks/useSafariScrollResync.ts`, used in `Sidebar.tsx`.
 
 ## Suggested upstream issues
 
