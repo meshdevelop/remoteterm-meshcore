@@ -37,10 +37,11 @@ pull requests, each section below is written so it can be used as the body of an
 | 22 | Debug flags in the Telemetry pane spelled out | always on | [→](#22-debug-flags-spelled-out) |
 | 23 | Messages read in the open conversation stay read after a refresh | always on | [→](#23-messages-read-in-the-open-conversation) |
 | 24 | No CSS containment on scroll areas (Safari drifting sidebar) | always on | [→](#24-no-css-containment-on-scroll-areas) |
+| 25 | Message box sized by the browser (Safari sidebar creeping while typing) | browsers with `field-sizing` | [→](#25-message-box-sized-by-the-browser) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from sections 9 (restart behaviour),
-10 – 13, 15, 16, 18 – 20 and 22 – 24.
+10 – 13, 15, 16, 18 – 20 and 22 – 25.
 
 ### Fit with upstream's guiding principles
 
@@ -490,6 +491,16 @@ refresh. Removing the hint in Safari's inspector stopped it. The hint is removed
 draw the same; they just lose a small layout saving that lists of this size don't need. Nothing positioned inside these
 areas relied on the containment.
 
+## 25. Message box sized by the browser
+
+The message box grows with its text up to 160 px. Upstream does this with a script that, on every keystroke, sets the
+box to `height: auto`, measures it and sets the height again. In Safari that moved the sidebar's scroll position by a
+pixel on every keystroke (back and forth), and the sidebar's contents crept upwards as you typed. Browsers that support
+CSS `field-sizing: content` (Safari 26.2+, Chrome 123+, Firefox 152+) now size the box themselves, within the same
+40–160 px, and the script only runs in older browsers. Tested in Safari: with the browser sizing the box, the sidebar's
+scroll position no longer changes while typing. Code: `supportsFieldSizing()` in
+`frontend/src/components/MessageInput.tsx`.
+
 ## Suggested upstream issues
 
 Upstream prefers small, comprehensible changes, so these could be filed as separate issues, roughly in this
@@ -513,6 +524,7 @@ order (later ones build on earlier ones):
 14. LNA status (section 16) and repeater CLI over the LAN (section 17) — only useful with repeater firmware that
     has `get radio.fem.rxgain` or the web config portal
 15. Messages read in the open conversation coming back unread after a refresh (section 23) — a bug fix
-16. Safari drifting sidebar: drop `contain: layout paint` from the scroll areas (section 24) — a bug fix
+16. Safari drifting sidebar: drop `contain: layout paint` from the scroll areas (section 24), and let the browser size
+    the message box (section 25) — bug fixes
 
 Each issue can link to the relevant commits in this fork as a reference implementation.
