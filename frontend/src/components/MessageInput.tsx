@@ -54,21 +54,34 @@ export interface MessageInputHandle {
   focus: () => void;
 }
 
+/**
+ * Whether the browser sizes a textarea to its text itself (CSS `field-sizing: content`:
+ * Safari 26.2+, Chrome 123+, Firefox 152+). The script fallback collapses the box to
+ * `height: auto` on every keystroke to measure it; Safari then nudged the sidebar's scroll
+ * position by a pixel each time, and its drawing crept further off.
+ */
+export function supportsFieldSizing(): boolean {
+  return typeof CSS !== 'undefined' && typeof CSS.supports === 'function'
+    ? CSS.supports('field-sizing', 'content')
+    : false;
+}
+
 export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(function MessageInput(
   { onSend, disabled, placeholder, conversationType, senderName },
   ref
 ) {
   const [text, setText] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [fieldSizing] = useState(supportsFieldSizing);
 
-  /** Resize textarea to fit content, clamped between 1 row and ~6 rows. */
+  /** Resize textarea to fit content, clamped between 1 row and ~6 rows (fallback only). */
   const autoResize = useCallback(() => {
     const el = textareaRef.current;
-    if (!el) return;
+    if (!el || fieldSizing) return;
     el.style.height = 'auto';
     // Clamp: min 40px (≈1 row), max 160px (≈6 rows)
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-  }, []);
+  }, [fieldSizing]);
 
   useImperativeHandle(ref, () => ({
     appendText: (appendedText: string) => {
@@ -222,6 +235,7 @@ export const MessageInput = forwardRef<MessageInputHandle, MessageInputProps>(fu
           disabled={disabled}
           className={cn(
             'flex-1 min-w-0 resize-none overflow-y-auto',
+            fieldSizing && '[field-sizing:content]',
             'rounded-md border border-input bg-background px-3 py-2 text-base ring-offset-background',
             'placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
             'disabled:cursor-not-allowed disabled:opacity-50 md:text-sm'

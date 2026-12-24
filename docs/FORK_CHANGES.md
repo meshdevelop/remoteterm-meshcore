@@ -34,10 +34,14 @@ pull requests, each section below is written so it can be used as the body of an
 | 19 | Quieter, more accurate meshcore log lines | always on | [→](#19-meshcore-log-lines) |
 | 20 | Fixes after merging upstream 3.31.0 | always on | [→](#20-fixes-after-merging-upstream-3310) |
 | 21 | Switching between this fork and upstream: separate migration track | always on | [→](#21-switching-between-this-fork-and-upstream) |
+| 22 | Debug flags in the Telemetry pane spelled out | always on | [→](#22-debug-flags-spelled-out) |
+| 23 | Messages read in the open conversation stay read after a refresh | always on | [→](#23-messages-read-in-the-open-conversation) |
+| 24 | No CSS containment on scroll areas (Safari drifting sidebar) | always on | [→](#24-no-css-containment-on-scroll-areas) |
+| 25 | Message box sized by the browser (Safari sidebar creeping while typing) | browsers with `field-sizing` | [→](#25-message-box-sized-by-the-browser) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from sections 9 (restart behaviour),
-10 – 13, 15, 16 and 18 – 20.
+10 – 13, 15, 16, 18 – 20 and 22 – 25.
 
 ### Fit with upstream's guiding principles
 
@@ -451,6 +455,52 @@ which made a database from statico's RemoteTerm skip some of the fork's migratio
 on the first start, without running anything again. Details for developers: "Notes for merging" above and
 `app/migrations/fork/__init__.py`.
 
+## 22. Debug flags spelled out
+
+The Telemetry pane's last row, **Debug Flags**, is the firmware's set of error bits (`err_events`, which RemoteTerm
+calls `full_events` after its old name). A bit stays set until the repeater reboots or gets `clear stats`, so the row
+says that something happened since then, not how often. Upstream shows only the number; this fork adds the meaning of
+each set bit, e.g. `8 (radio watchdog)`, with a tooltip explaining each one. The bits (MeshCore's `src/Dispatcher.h`):
+
+| Bit | Shown as | Meaning |
+|-----|----------|---------|
+| 1 | pool full | a packet was dropped: no packet buffer free |
+| 2 | channel busy | the channel stayed busy too long before a send (CAD timeout) |
+| 4 | RX start timeout | the radio was out of receive mode for over 8 s |
+| 8 | radio watchdog | no radio activity for longer than the watchdog time (5 min by default, observer builds only), so the radio was restarted; a quiet night can do this |
+| 256 | role-specific | repeater: an admin CLI message with invalid text |
+
+Other bits show as `bit N`. Code: `frontend/src/utils/repeaterErrorFlags.ts`.
+
+## 23. Messages read in the open conversation
+
+The server keeps a "read until" time per channel and contact, and counts everything after it as unread. Upstream sends
+"mark as read" only when a conversation is opened, so messages that arrived while it was already open (shown as read,
+without a badge) came back as unread after a refresh. Now a new incoming message in the open conversation also marks it
+read on the server: at most one call every 3 s per conversation, plus one after the last message of a burst. Own
+messages, messages in other conversations and muted channels are left alone. Code: `markReadOnServer` in
+`frontend/src/hooks/useUnreadCounts.ts`.
+
+## 24. No CSS containment on scroll areas
+
+Upstream gives seven scroll areas the performance hint `contain: layout paint` (Tailwind `[contain:layout_paint]`): the
+sidebar, the `AppShell` panel, Settings, and the raw packet list, feed and detail views. In Safari on macOS the sidebar
+then drifted: after scrolling, and with every character typed in a chat, the list was drawn a little higher while the
+clickable rows stayed where they were, so the hover highlight landed further and further from the pointer until a
+refresh. Removing the hint in Safari's inspector stopped it. The hint is removed in all seven places. Other browsers
+draw the same; they just lose a small layout saving that lists of this size don't need. Nothing positioned inside these
+areas relied on the containment.
+
+## 25. Message box sized by the browser
+
+The message box grows with its text up to 160 px. Upstream does this with a script that, on every keystroke, sets the
+box to `height: auto`, measures it and sets the height again. In Safari that moved the sidebar's scroll position by a
+pixel on every keystroke (back and forth), and the sidebar's contents crept upwards as you typed. Browsers that support
+CSS `field-sizing: content` (Safari 26.2+, Chrome 123+, Firefox 152+) now size the box themselves, within the same
+40–160 px, and the script only runs in older browsers. Tested in Safari: with the browser sizing the box, the sidebar's
+scroll position no longer changes while typing. Code: `supportsFieldSizing()` in
+`frontend/src/components/MessageInput.tsx`.
+
 ## Suggested upstream issues
 
 Upstream prefers small, comprehensible changes, so these could be filed as separate issues, roughly in this
@@ -473,5 +523,8 @@ order (later ones build on earlier ones):
 13. Visualizer legend as its own option (section 18)
 14. LNA status (section 16) and repeater CLI over the LAN (section 17) — only useful with repeater firmware that
     has `get radio.fem.rxgain` or the web config portal
+15. Messages read in the open conversation coming back unread after a refresh (section 23) — a bug fix
+16. Safari drifting sidebar: drop `contain: layout paint` from the scroll areas (section 24), and let the browser size
+    the message box (section 25) — bug fixes
 
 Each issue can link to the relevant commits in this fork as a reference implementation.

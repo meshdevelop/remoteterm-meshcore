@@ -793,10 +793,7 @@ export function DockedPacketInspector({
   }, [onClose]);
 
   return (
-    <section
-      aria-label="Packet Details"
-      className="flex h-full min-h-0 flex-col bg-background [contain:layout_paint]"
-    >
+    <section aria-label="Packet Details" className="flex h-full min-h-0 flex-col bg-background">
       <div className="flex items-center justify-between border-b border-border px-4 py-2">
         <h3 className="text-sm font-semibold text-foreground">Packet Details</h3>
         <Button

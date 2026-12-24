@@ -6,7 +6,7 @@
  */
 
 import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import { MessageInput } from '../components/MessageInput';
 import { toast } from '../components/ui/sonner';
@@ -206,6 +206,44 @@ describe('MessageInput', () => {
         description:
           'Send command was issued to the radio, but no response was heard back. The message may or may not have sent successfully.',
       });
+    });
+  });
+
+  describe('sizing the box to its text', () => {
+    const realCss = globalThis.CSS;
+
+    function setFieldSizingSupport(supported: boolean) {
+      vi.stubGlobal('CSS', {
+        ...realCss,
+        supports: (prop: string, value?: string) =>
+          supported && prop === 'field-sizing' && value === 'content',
+      });
+    }
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('leaves it to the browser when it supports field-sizing', () => {
+      setFieldSizingSupport(true);
+      renderInput({ conversationType: 'channel' });
+      const input = getInput();
+
+      expect(input).toHaveClass('[field-sizing:content]');
+      fireEvent.change(input, { target: { value: 'line one\nline two' } });
+      // No script sizing: the box is never collapsed to measure it
+      expect(input.style.height).toBe('');
+    });
+
+    it('falls back to measuring with the script otherwise', () => {
+      setFieldSizingSupport(false);
+      renderInput({ conversationType: 'channel' });
+      const input = getInput();
+
+      expect(input).not.toHaveClass('[field-sizing:content]');
+      Object.defineProperty(input, 'scrollHeight', { configurable: true, value: 300 });
+      fireEvent.change(input, { target: { value: 'a long text' } });
+      expect(input.style.height).toBe('160px');
     });
   });
 });

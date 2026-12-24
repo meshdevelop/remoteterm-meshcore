@@ -652,6 +652,39 @@ describe('RepeaterDashboard', () => {
     expect(screen.getByText('7.5 dB')).toBeInTheDocument();
   });
 
+  it('spells out the debug flags, with a tooltip per bit', () => {
+    mockHook.loggedIn = true;
+    mockHook.paneData.status = {
+      battery_volts: 4.2,
+      tx_queue_len: 0,
+      noise_floor_dbm: -120,
+      last_rssi_dbm: -85,
+      last_snr_db: 7.5,
+      packets_received: 100,
+      packets_sent: 50,
+      airtime_seconds: 600,
+      rx_airtime_seconds: 1200,
+      uptime_seconds: 86400,
+      sent_flood: 10,
+      sent_direct: 40,
+      recv_flood: 30,
+      recv_direct: 70,
+      flood_dups: 1,
+      direct_dups: 0,
+      full_events: 8,
+      recv_errors: 5,
+      telemetry_history: [],
+    };
+
+    render(<RepeaterDashboard {...defaultProps} />);
+
+    const label = screen.getByText('(radio watchdog)');
+    const value = label.closest('span[title]');
+    expect(value).toHaveTextContent('8 (radio watchdog)');
+    expect(value?.getAttribute('title')).toMatch(/^8: no radio activity/);
+    expect(value?.getAttribute('title')).toMatch(/reboot or clear stats/);
+  });
+
   it('formats the radio tuple and preserves the raw tuple in a tooltip', () => {
     mockHook.loggedIn = true;
     mockHook.paneData.radioSettings = {

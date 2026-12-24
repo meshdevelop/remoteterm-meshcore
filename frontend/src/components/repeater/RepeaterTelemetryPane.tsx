@@ -2,6 +2,18 @@ import type { ReactNode } from 'react';
 import { Separator } from '../ui/separator';
 import { RepeaterPane, NotFetched, KvRow, formatDuration } from './repeaterPaneShared';
 import type { RepeaterStatusResponse, PaneState } from '../../types';
+import { describeErrorFlags } from '../../utils/repeaterErrorFlags';
+
+/** The number, then what its bits mean (tooltip: one line per bit, and when they reset). */
+function DebugFlags({ flags }: { flags: number }) {
+  const { labels, details } = describeErrorFlags(flags);
+  if (labels.length === 0) return <>{flags}</>;
+  return (
+    <span title={[...details, 'Kept until a reboot or clear stats.'].join('\n')}>
+      {flags} <Secondary>({labels.join(', ')})</Secondary>
+    </span>
+  );
+}
 
 function Secondary({ children }: { children: ReactNode }) {
   return <span className="ml-1.5 font-normal text-muted-foreground">{children}</span>;
@@ -128,7 +140,7 @@ export function TelemetryPane({
           )}
           <Separator className="my-1" />
           <KvRow label="TX Queue" value={data.tx_queue_len} />
-          <KvRow label="Debug Flags" value={data.full_events} />
+          <KvRow label="Debug Flags" value={<DebugFlags flags={data.full_events} />} />
         </div>
       )}
     </RepeaterPane>

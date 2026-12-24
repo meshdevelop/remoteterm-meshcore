@@ -816,7 +816,7 @@ export function RawPacketFeedView({ contacts, channels }: RawPacketFeedViewProps
               onClose={closeInspector}
             />
           ) : statsVisible ? (
-            <div className="h-full overflow-y-auto bg-background p-4 [contain:layout_paint]">
+            <div className="h-full overflow-y-auto bg-background p-4">
               <div className="break-inside-avoid rounded-lg border border-border/70 bg-card/70 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>

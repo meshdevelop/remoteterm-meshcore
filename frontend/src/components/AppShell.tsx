@@ -135,7 +135,7 @@ export function AppShell({
           &larr; Back to Chat
         </button>
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto py-1 [contain:layout_paint]">
+      <div className="flex-1 min-h-0 overflow-y-auto py-1">
         {SETTINGS_SECTION_ORDER.map((section) => {
           const Icon = SETTINGS_SECTION_ICONS[section];
           return (
