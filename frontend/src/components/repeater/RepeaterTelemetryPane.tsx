@@ -9,7 +9,12 @@ function DebugFlags({ flags }: { flags: number }) {
   const { labels, details } = describeErrorFlags(flags);
   if (labels.length === 0) return <>{flags}</>;
   return (
-    <span title={[...details, 'Kept until a reboot or clear stats.'].join('\n')}>
+    <span
+      title={[
+        ...details,
+        'Kept until a reboot or clear stats (a watchdog reboot until the next reboot).',
+      ].join('\n')}
+    >
       {flags} <Secondary>({labels.join(', ')})</Secondary>
     </span>
   );

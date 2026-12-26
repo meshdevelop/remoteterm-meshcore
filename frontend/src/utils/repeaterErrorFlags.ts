@@ -1,7 +1,10 @@
 /**
  * The firmware's error bits (`_err_flags`, sent as `err_events`; RemoteTerm calls the
  * field `full_events` after its old firmware name). Set when something happens, cleared
- * only by a reboot or `clear stats`. Bits from MeshCore's `src/Dispatcher.h`.
+ * only by a reboot or `clear stats` (the watchdog reboot only by a reboot). Bits from
+ * MeshCore's `src/Dispatcher.h`. Upstream MeshCore added the watchdog reboot as 8 in
+ * December 2026 and moved the radio watchdog from 8 to 16; the pane can't tell which
+ * firmware sent an 8, so it names both.
  */
 const ERROR_FLAG_BITS: { bit: number; label: string; detail: string }[] = [
   { bit: 1, label: 'pool full', detail: 'a packet was dropped: no packet buffer free' },
@@ -13,6 +16,12 @@ const ERROR_FLAG_BITS: { bit: number; label: string; detail: string }[] = [
   { bit: 4, label: 'RX start timeout', detail: 'the radio was out of receive mode for over 8 s' },
   {
     bit: 8,
+    label: 'watchdog',
+    detail:
+      'firmware from late December 2026: the node was restarted by its watchdog (nRF52); older firmware: the radio watchdog (see 16)',
+  },
+  {
+    bit: 16,
     label: 'radio watchdog',
     detail:
       'no radio activity for longer than the watchdog time (5 min by default, observer builds), so the radio was restarted',

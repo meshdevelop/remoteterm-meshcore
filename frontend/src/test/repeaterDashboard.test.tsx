@@ -671,7 +671,7 @@ describe('RepeaterDashboard', () => {
       recv_direct: 70,
       flood_dups: 1,
       direct_dups: 0,
-      full_events: 8,
+      full_events: 16,
       recv_errors: 5,
       telemetry_history: [],
     };
@@ -680,8 +680,8 @@ describe('RepeaterDashboard', () => {
 
     const label = screen.getByText('(radio watchdog)');
     const value = label.closest('span[title]');
-    expect(value).toHaveTextContent('8 (radio watchdog)');
-    expect(value?.getAttribute('title')).toMatch(/^8: no radio activity/);
+    expect(value).toHaveTextContent('16 (radio watchdog)');
+    expect(value?.getAttribute('title')).toMatch(/^16: no radio activity/);
     expect(value?.getAttribute('title')).toMatch(/reboot or clear stats/);
   });
 

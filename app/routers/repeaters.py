@@ -15,6 +15,7 @@ from app.models import (
     RepeaterAclResponse,
     RepeaterAdvertIntervalsResponse,
     RepeaterFilterDetailsResponse,
+    RepeaterFilterForgedListResponse,
     RepeaterFilterResponse,
     RepeaterLanStatus,
     RepeaterLanUpdate,
@@ -465,7 +466,44 @@ async def repeater_filter_details(public_key: str) -> RepeaterFilterDetailsRespo
     raw = await batch_cli_fetch(
         contact, "repeater_filter_details", repeater_filter.FILTER_DETAIL_COMMANDS
     )
-    return repeater_filter.build_filter_details(raw)
+    details = repeater_filter.build_filter_details(raw)
+    # The made-up hops list takes several replies: only with a LAN session, where
+    # that costs no airtime. Over LoRa it waits for the "Load list" button.
+    if repeater_lan.get_session(contact.public_key) is not None:
+        details.forged_list = await _fetch_forged_list(contact, lan_only=True)
+    return details
+
+
+async def _fetch_forged_list(
+    contact: Contact, *, lan_only: bool
+) -> RepeaterFilterForgedListResponse:
+    used_lan = True
+
+    async def fetch_page(command: str) -> str | None:
+        nonlocal used_lan
+        replies = await repeater_lan.run_commands(contact, [command])
+        if replies is not None:
+            return replies[0]
+        used_lan = False
+        if lan_only:
+            return None
+        raw = await batch_cli_fetch(contact, "repeater_filter_forged", [(command, "page")])
+        return raw.get("page")
+
+    result = await repeater_filter.fetch_forged_list(fetch_page, via_lan=True)
+    result.via_lan = used_lan
+    return result
+
+
+@router.post(
+    "/{public_key}/repeater/filter-forged-list", response_model=RepeaterFilterForgedListResponse
+)
+async def repeater_filter_forged_list(public_key: str) -> RepeaterFilterForgedListResponse:
+    """The whole made-up hops list (`filter forged list`, in pages): over LAN when connected."""
+    radio_manager.require_connected()
+    contact = await _resolve_contact_or_404(public_key)
+    _require_repeater(contact)
+    return await _fetch_forged_list(contact, lan_only=False)
 
 
 @router.post("/{public_key}/repeater/radio-settings", response_model=RepeaterRadioSettingsResponse)

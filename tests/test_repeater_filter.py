@@ -10,7 +10,11 @@ import pytest
 from fastapi import HTTPException
 
 from app.repository import ContactRepository
-from app.routers.repeaters import repeater_filter_details, repeater_filter_status
+from app.routers.repeaters import (
+    repeater_filter_details,
+    repeater_filter_forged_list,
+    repeater_filter_status,
+)
 from app.services import repeater_filter as rf
 
 REPEATER_KEY = "ab" * 32
@@ -303,6 +307,146 @@ def _fake_fetch(replies: dict[str, str | None]):
     return AsyncMock(side_effect=fetch)
 
 
+class TestForgedAndAir:
+    """`filter forged` (25 Dec 2026) and `filter air` (26 Dec 2026), DMC firmware."""
+
+    def test_forged_stats(self):
+        state = rf.parse_forged("> Forged: 52 hashes, run 3, dropped 17")
+        assert state is not None
+        assert (state.active, state.hashes, state.run, state.dropped) == (True, 52, 3, 17)
+
+    def test_forged_empty(self):
+        state = rf.parse_forged("> Filter: forged list empty, inactive")
+        assert state is not None
+        assert (state.active, state.hashes, state.dropped) == (False, 0, None)
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            None,
+            "Filter: forged not supported on this board",
+            # older firmware: `filter stats` help text
+            "filter stats [hops|rate|channel|hash|malformed|top|air|...]",
+        ],
+    )
+    def test_no_forged_rule(self, reply):
+        assert rf.parse_forged(reply) is None
+
+    def test_air_gate(self):
+        gate = rf.parse_air_gate("> Air gate: on, limit 10%, dropped 17, over limit 2: A1B2, C3D4")
+        assert gate is not None
+        assert gate.enabled is True
+        assert gate.limit == "10%"
+        assert gate.dropped == 17
+        assert gate.over_count == 2
+        assert gate.over_limit == ["A1B2", "C3D4"]
+
+    def test_air_gate_off_nobody_over(self):
+        gate = rf.parse_air_gate("Air gate: off, limit none, dropped 0, over limit 0")
+        assert gate is not None
+        assert (gate.enabled, gate.limit, gate.over_limit) == (False, "none", [])
+
+    def test_older_firmware_answers_gate_with_saved_airtime(self):
+        # `filter stats air gate` reads as `filter stats air` there
+        assert rf.parse_air_gate("Filter: saved airtime 52310 ms (52s)") is None
+
+    def test_air_neighbours(self):
+        limit, gate, neighbours = rf.parse_air(
+            "> Air: limit 10%, gate off\nA1B2 11.4% over, C3D4 4.1%, 0E1F 0.6%"
+        )
+        assert (limit, gate) == ("10%", False)
+        assert neighbours is not None
+        assert [(n.hash, n.percent, n.over) for n in neighbours] == [
+            ("A1B2", 11.4, True),
+            ("C3D4", 4.1, False),
+            ("0E1F", 0.6, False),
+        ]
+
+    def test_air_no_neighbours(self):
+        limit, gate, neighbours = rf.parse_air("> Air: limit 0.1%, gate on\nno neighbours heard")
+        assert (limit, gate, neighbours) == ("0.1%", True, [])
+
+    def test_air_unknown(self):
+        assert rf.parse_air("Filter: command error") == (None, None, None)
+
+    def test_both_in_the_basic_response(self):
+        raw = dict(SHED)
+        raw["filter stats forged"] = "Forged: 52 hashes, run 3, dropped 17"
+        raw["filter stats air gate"] = "Air gate: off, limit 10%, dropped 0, over limit 1: A1B2"
+        result = rf.build_filter_response(raw)
+        assert result.forged is not None and result.forged.dropped == 17
+        assert result.air_gate is not None and result.air_gate.over_limit == ["A1B2"]
+
+    def test_neighbours_in_the_details(self):
+        details = rf.build_filter_details({"filter air": "Air: limit 10%, gate on\nA1B2 2.0%"})
+        assert details.air_limit == "10%"
+        assert details.air_gate_enabled is True
+        assert details.air_neighbours is not None and details.air_neighbours[0].hash == "A1B2"
+        assert details.forged_list is None
+
+    @pytest.mark.parametrize(
+        "reply,expected",
+        [
+            ("011E,01C8,0490", (["011E", "01C8", "0490"], None)),
+            ("011e,01C8,0490AB,more: 30", (["011E", "01C8", "0490AB"], 30)),
+            ("None", ([], None)),
+            ("> 011E", (["011E"], None)),
+            (None, None),
+            ("Filter: command error", None),
+            ("011E,XYZW", None),
+        ],
+    )
+    def test_forged_page(self, reply, expected):
+        assert rf.parse_forged_page(reply) == expected
+
+    def test_page_commands(self):
+        assert rf.forged_page_command(1) == "filter forged list"
+        assert rf.forged_page_command(30) == "filter forged list 30"
+        for cmd in (rf.forged_page_command(1), rf.forged_page_command(30)):
+            assert not any(cmd.startswith(prefix) for prefix in rf.FORBIDDEN_PREFIXES), cmd
+            assert not set(cmd.split()[1:]) & set(rf.FORBIDDEN_WORDS), cmd
+
+    @pytest.mark.asyncio
+    async def test_fetches_every_page(self):
+        pages = {
+            "filter forged list": "011E,01C8,more: 3",
+            "filter forged list 3": "0490,055F,more: 5",
+            "filter forged list 5": "0990",
+        }
+        sent: list[str] = []
+
+        async def fetch(cmd: str) -> str | None:
+            sent.append(cmd)
+            return pages.get(cmd)
+
+        result = await rf.fetch_forged_list(fetch, via_lan=True)
+        assert sent == list(pages)
+        assert result.hashes == ["011E", "01C8", "0490", "055F", "0990"]
+        assert result.complete is True
+
+    @pytest.mark.asyncio
+    async def test_lost_page_keeps_what_arrived(self):
+        async def fetch(cmd: str) -> str | None:
+            return "011E,more: 2" if cmd == "filter forged list" else None
+
+        result = await rf.fetch_forged_list(fetch, via_lan=False)
+        assert result.hashes == ["011E"]
+        assert result.complete is False
+
+    @pytest.mark.asyncio
+    async def test_page_that_does_not_advance_stops(self):
+        calls = 0
+
+        async def fetch(cmd: str) -> str | None:
+            nonlocal calls
+            calls += 1
+            return "011E,more: 1"
+
+        result = await rf.fetch_forged_list(fetch, via_lan=True)
+        assert calls == 1
+        assert result.complete is False
+
+
 class TestEndpoints:
     @pytest.mark.asyncio
     async def test_basic_set_after_probe(self, test_db):
@@ -316,7 +460,7 @@ class TestEndpoints:
 
         sent = [cmd for call in fetch.await_args_list for cmd, _ in call.args[2]]
         assert sent == ["filter"] + [cmd for cmd, _ in rf.FILTER_BASIC_COMMANDS]
-        assert len(sent) == 5
+        assert len(sent) == 7
         assert result.supported is True
         assert result.geo.dropped == 4
         assert result.saved_airtime_ms == 52310
@@ -349,6 +493,58 @@ class TestEndpoints:
         sent = [cmd for cmd, _ in fetch.await_args.args[2]]
         assert sent == [cmd for cmd, _ in rf.FILTER_DETAIL_COMMANDS]
         assert result.min_hash_bytes == 2
+        # No LAN session: the made-up hops list waits for the button
+        assert result.forged_list is None
+
+    @pytest.mark.asyncio
+    async def test_details_read_the_forged_list_over_lan(self, test_db):
+        await _insert_repeater()
+        fetch = _fake_fetch({})
+        lan = AsyncMock(side_effect=lambda contact, cmds: ["011E,01C8"] * len(cmds))
+        with (
+            patch("app.routers.repeaters.radio_manager.require_connected"),
+            patch("app.routers.repeaters.batch_cli_fetch", fetch),
+            patch("app.routers.repeaters.repeater_lan.get_session", return_value=object()),
+            patch("app.routers.repeaters.repeater_lan.run_commands", lan),
+        ):
+            result = await repeater_filter_details(REPEATER_KEY)
+
+        assert result.forged_list is not None
+        assert result.forged_list.hashes == ["011E", "01C8"]
+        assert result.forged_list.via_lan is True
+        assert lan.await_args.args[1] == ["filter forged list"]
+
+    @pytest.mark.asyncio
+    async def test_details_do_not_page_over_lora_when_lan_drops(self, test_db):
+        await _insert_repeater()
+        fetch = _fake_fetch({})
+        with (
+            patch("app.routers.repeaters.radio_manager.require_connected"),
+            patch("app.routers.repeaters.batch_cli_fetch", fetch),
+            patch("app.routers.repeaters.repeater_lan.get_session", return_value=object()),
+            patch("app.routers.repeaters.repeater_lan.run_commands", AsyncMock(return_value=None)),
+        ):
+            result = await repeater_filter_details(REPEATER_KEY)
+
+        assert fetch.await_count == 1  # the detail batch only
+        assert result.forged_list is not None
+        assert result.forged_list.complete is False
+        assert result.forged_list.via_lan is False
+
+    @pytest.mark.asyncio
+    async def test_forged_list_endpoint_over_lora(self, test_db):
+        await _insert_repeater()
+        fetch = _fake_fetch({"filter forged list": "011E,more: 2", "filter forged list 2": "01C8"})
+        with (
+            patch("app.routers.repeaters.radio_manager.require_connected"),
+            patch("app.routers.repeaters.batch_cli_fetch", fetch),
+            patch("app.routers.repeaters.repeater_lan.run_commands", AsyncMock(return_value=None)),
+        ):
+            result = await repeater_filter_forged_list(REPEATER_KEY)
+
+        assert result.hashes == ["011E", "01C8"]
+        assert result.complete is True
+        assert result.via_lan is False
 
     @pytest.mark.asyncio
     async def test_rejects_non_repeater(self, test_db):

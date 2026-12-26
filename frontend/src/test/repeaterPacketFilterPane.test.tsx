@@ -1,7 +1,14 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
+
+vi.mock('../api', () => ({
+  api: { repeaterFilterForgedList: vi.fn() },
+}));
+
+import { api } from '../api';
 import { PacketFilterPane } from '../components/repeater/RepeaterPacketFilterPane';
 import type {
+  Contact,
   FilterTypeCount,
   PaneState,
   RepeaterFilterDetailsResponse,
@@ -40,6 +47,47 @@ const shed: RepeaterFilterResponse = {
   truncated: [],
 };
 
+function repeater(publicKey: string, name: string): Contact {
+  return {
+    public_key: publicKey,
+    name,
+    type: 2,
+    flags: 0,
+    direct_path: null,
+    direct_path_len: -1,
+    direct_path_hash_mode: -1,
+    last_advert: null,
+    lat: null,
+    lon: null,
+    last_seen: null,
+    on_radio: false,
+    favorite: false,
+    last_contacted: null,
+    last_read_at: null,
+    first_seen: null,
+  };
+}
+
+const CONTACTS = [
+  repeater('a1b2' + '0'.repeat(60), 'Cornmeister'),
+  repeater('011e' + '1'.repeat(60), 'Eenrum'),
+  repeater('011e' + '2'.repeat(60), 'Ezinge'),
+];
+
+const NO_DETAILS = {
+  min_hash_bytes: null,
+  hop_limits: [],
+  hash: null,
+  rate_limits: [],
+  rate_drops: [],
+  rate_drops_none: false,
+  geo_stats: null,
+  geo_channels: null,
+  geo_list: null,
+  raw: {},
+  truncated: [],
+};
+
 function renderPane(
   data: RepeaterFilterResponse | null,
   details: RepeaterFilterDetailsResponse | null = null,
@@ -47,6 +95,8 @@ function renderPane(
 ) {
   render(
     <PacketFilterPane
+      publicKey="ab"
+      contacts={CONTACTS}
       data={data}
       state={idle}
       onRefresh={vi.fn()}
@@ -65,6 +115,80 @@ function row(label: string) {
 }
 
 describe('PacketFilterPane', () => {
+  beforeEach(() => {
+    vi.mocked(api.repeaterFilterForgedList).mockReset();
+  });
+
+  describe('made-up hops and airtime gate', () => {
+    const withRules: RepeaterFilterResponse = {
+      ...shed,
+      forged: { active: true, hashes: 52, run: 3, dropped: 17 },
+      air_gate: { enabled: false, limit: '10%', dropped: 0, over_limit: ['A1B2'], over_count: 1 },
+    };
+
+    it('shows both rows, with the neighbour over the limit by name', () => {
+      renderPane(withRules);
+      const forgedRow = row('Made-up hops');
+      expect(within(forgedRow).getByText('17')).toBeInTheDocument();
+      expect(within(forgedRow).getByText(/52 hashes · first 3 hops listed/)).toBeInTheDocument();
+      const gateRow = row('Airtime gate');
+      expect(within(gateRow).getByText('Off')).toBeInTheDocument();
+      expect(within(gateRow).getByText('limit 10%')).toBeInTheDocument();
+      expect(within(gateRow).getByText(/Cornmeister/)).toBeInTheDocument();
+    });
+
+    it('says when the made-up hops list is empty', () => {
+      renderPane({ ...withRules, forged: { active: false, hashes: 0, run: null, dropped: null } });
+      expect(within(row('Made-up hops')).getByText('list empty, inactive')).toBeInTheDocument();
+    });
+
+    it('hides both rows on firmware without them', () => {
+      renderPane(shed);
+      const table = screen.getByRole('table', { name: 'Packet filter drops' });
+      expect(within(table).queryByText('Made-up hops')).not.toBeInTheDocument();
+      expect(within(table).queryByText('Airtime gate')).not.toBeInTheDocument();
+    });
+
+    it('lists the neighbours airtime in the details, busiest first', () => {
+      renderPane(withRules, {
+        ...NO_DETAILS,
+        air_limit: '10%',
+        air_gate_enabled: false,
+        air_neighbours: [
+          { hash: 'A1B2', percent: 11.4, over: true },
+          { hash: 'C3D4', percent: 4.1, over: false },
+        ],
+      });
+      const value = screen.getByText('Airtime per neighbour').parentElement as HTMLElement;
+      expect(value).toHaveTextContent('Cornmeister A1B2 11.4% (over) · C3D4 4.1%');
+    });
+
+    it('shows the list read over the LAN with the details, names marked when unsure', () => {
+      renderPane(withRules, {
+        ...NO_DETAILS,
+        forged_list: { hashes: ['011E', '0490'], complete: true, via_lan: true },
+      });
+      const value = screen.getByText('Made-up hops list').parentElement as HTMLElement;
+      expect(value).toHaveTextContent('Eenrum? 011E · 0490');
+      expect(screen.getByTitle('011E: Eenrum, Ezinge')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Load list/ })).not.toBeInTheDocument();
+    });
+
+    it('loads the list on demand without a LAN connection', async () => {
+      vi.mocked(api.repeaterFilterForgedList).mockResolvedValue({
+        hashes: ['011E'],
+        complete: false,
+        via_lan: false,
+      });
+      renderPane(withRules, NO_DETAILS);
+      fireEvent.click(screen.getByRole('button', { name: /Load list/ }));
+
+      await waitFor(() => expect(screen.getByText(/incomplete/)).toBeInTheDocument());
+      expect(api.repeaterFilterForgedList).toHaveBeenCalledWith('ab');
+      expect(screen.getByText('Made-up hops list').parentElement).toHaveTextContent('Eenrum? 011E');
+    });
+  });
+
   it('shows not fetched before loading', () => {
     renderPane(null);
     expect(screen.getByText('<not fetched>')).toBeInTheDocument();

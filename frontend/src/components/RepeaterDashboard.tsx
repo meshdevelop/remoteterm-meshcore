@@ -467,6 +467,8 @@ export function RepeaterDashboard({
                     details={paneData.filterDetails}
                     detailsState={paneStates.filterDetails}
                     onLoadDetails={() => refreshPane('filterDetails')}
+                    publicKey={conversation.id}
+                    contacts={contacts}
                   />
                 </div>
                 <div className="flex flex-col gap-4">

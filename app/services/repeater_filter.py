@@ -20,14 +20,19 @@ by other tools) plus the fork's additions.
 """
 
 import re
+from collections.abc import Awaitable, Callable
 
 from app.models import (
+    FilterAirGateState,
+    FilterAirNeighbour,
+    FilterForgedState,
     FilterGeoState,
     FilterHashStats,
     FilterLoopState,
     FilterTotals,
     FilterTypeCount,
     RepeaterFilterDetailsResponse,
+    RepeaterFilterForgedListResponse,
     RepeaterFilterResponse,
 )
 
@@ -41,6 +46,10 @@ FILTER_BASIC_COMMANDS: list[tuple[str, str]] = [
     # Not `filter loop`: DMC's reply to that has no count. `filter stats loop` has
     # on/off, the total and the types on every firmware.
     ("filter stats loop", "filter stats loop"),
+    # DMC, 25 and 26 Dec 2026; older firmware answers with help text or another
+    # stats reply, which doesn't parse, and the row stays hidden.
+    ("filter stats forged", "filter stats forged"),
+    ("filter stats air gate", "filter stats air gate"),
 ]
 # Fetched only when the user asks for more details.
 FILTER_DETAIL_COMMANDS: list[tuple[str, str]] = [
@@ -52,7 +61,13 @@ FILTER_DETAIL_COMMANDS: list[tuple[str, str]] = [
     ("filter stats geo", "filter stats geo"),
     ("filter geo channel", "filter geo channel"),
     ("filter geo list", "filter geo list"),
+    ("filter air", "filter air"),
 ]
+
+# `filter forged list [from]`: up to 128 hashes, a page per reply. The start of
+# the next page comes from the previous reply; MAX pages bounds a confused reply.
+FORGED_LIST_COMMAND = "filter forged list"
+FORGED_LIST_MAX_PAGES = 12
 
 # Commands that change the repeater. Never part of the sets above.
 FORBIDDEN_PREFIXES: tuple[str, ...] = (
@@ -68,6 +83,14 @@ FORBIDDEN_PREFIXES: tuple[str, ...] = (
     "filter loop on",
     "filter loop off",
     "filter advert clear",
+    "filter forged add",
+    "filter forged remove",
+    "filter forged clear",
+    "filter forged run",
+    "filter air gate on",
+    "filter air gate off",
+    "filter air limit",
+    "filter air clear",
     "clear stats",
 )
 FORBIDDEN_WORDS: tuple[str, ...] = ("add", "remove", "clear", "set", "on", "off", "update", "url")
@@ -257,6 +280,95 @@ def parse_loop(reply: str | None) -> FilterLoopState | None:
     return None
 
 
+def parse_forged(reply: str | None) -> FilterForgedState | None:
+    """`Forged: 52 hashes, run 3, dropped 17`; `Filter: forged list empty, inactive`."""
+    text = _clean(reply)
+    if text is None:
+        return None
+    if re.match(r"^Filter: forged list empty", text):
+        return FilterForgedState(active=False, hashes=0)
+    if m := re.match(r"^Forged: (\d+) hash(?:es)?, run (\d+), dropped (\d+)", text):
+        return FilterForgedState(active=True, hashes=int(m[1]), run=int(m[2]), dropped=int(m[3]))
+    return None
+
+
+def parse_air_gate(reply: str | None) -> FilterAirGateState | None:
+    """`Air gate: on, limit 10%, dropped 17, over limit 2: A1B2, C3D4`."""
+    text = _clean(reply)
+    if text is None:
+        return None
+    m = re.match(
+        r"^Air gate: (on|off), limit (\S+?), dropped (\d+), over limit (\d+)(?::\s*(.*))?$", text
+    )
+    if not m:
+        return None
+    return FilterAirGateState(
+        enabled=m[1] == "on",
+        limit=m[2],
+        dropped=int(m[3]),
+        over_count=int(m[4]),
+        over_limit=re.findall(r"\b([0-9A-Fa-f]{4})\b", m[5] or ""),
+    )
+
+
+def parse_air(reply: str | None) -> tuple[str | None, bool | None, list[FilterAirNeighbour] | None]:
+    """`Air: limit 10%, gate off` + `A1B2 11.4% over, C3D4 4.1%` → (limit, gate, neighbours)."""
+    text = _clean(reply)
+    if text is None:
+        return None, None, None
+    m = re.match(r"^Air: limit (\S+?), gate (on|off)\b", text)
+    if not m:
+        return None, None, None
+    neighbours = [
+        FilterAirNeighbour(hash=h.upper(), percent=float(p), over=bool(over))
+        for h, p, over in re.findall(r"\b([0-9A-Fa-f]{4}) (\d+(?:\.\d+)?)%( over)?", text)
+    ]
+    return m[1], m[2] == "on", neighbours
+
+
+def parse_forged_page(reply: str | None) -> tuple[list[str], int | None] | None:
+    """One `filter forged list` reply → (hashes, start of the next page or None).
+
+    `011E,01C8,0490,more: 30`; `None` for an empty list. None when it doesn't parse
+    (no reply, a command error, firmware without the rule).
+    """
+    text = _clean(reply)
+    if text is None:
+        return None
+    if text == "None":
+        return [], None
+    more = re.search(r",?\s*more: (\d+)\s*$", text)
+    body = text[: more.start()] if more else text
+    parts = [p.strip() for p in body.split(",") if p.strip()]
+    if not parts or not all(re.fullmatch(r"[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}", p) for p in parts):
+        return None
+    return [p.upper() for p in parts], int(more[1]) if more else None
+
+
+def forged_page_command(start: int) -> str:
+    return FORGED_LIST_COMMAND if start <= 1 else f"{FORGED_LIST_COMMAND} {int(start)}"
+
+
+async def fetch_forged_list(
+    fetch_page: Callable[[str], Awaitable[str | None]], *, via_lan: bool
+) -> RepeaterFilterForgedListResponse:
+    """Read the whole list page by page with ``fetch_page(command) -> reply``."""
+    hashes: list[str] = []
+    start = 1
+    for _ in range(FORGED_LIST_MAX_PAGES):
+        page = parse_forged_page(await fetch_page(forged_page_command(start)))
+        if page is None:
+            return RepeaterFilterForgedListResponse(hashes=hashes, complete=False, via_lan=via_lan)
+        found, next_start = page
+        hashes.extend(found)
+        if next_start is None:
+            return RepeaterFilterForgedListResponse(hashes=hashes, complete=True, via_lan=via_lan)
+        if next_start <= start:
+            break
+        start = next_start
+    return RepeaterFilterForgedListResponse(hashes=hashes, complete=False, via_lan=via_lan)
+
+
 def parse_saved_airtime(reply: str | None) -> int | None:
     """`Filter: saved airtime 52310 ms (52s)` → 52310; `no airtime saved yet` → 0."""
     text = _clean(reply) or ""
@@ -295,6 +407,8 @@ def build_filter_response(raw: dict[str, str | None]) -> RepeaterFilterResponse:
         fork_available=fork_available,
         geo=None if fork_available is False else parse_geo(raw.get("filter geo"), None),
         loop=parse_loop(raw.get("filter stats loop")),
+        forged=parse_forged(raw.get("filter stats forged")),
+        air_gate=parse_air_gate(raw.get("filter stats air gate")),
         raw=cleaned,
         truncated=truncated,
     )
@@ -333,6 +447,7 @@ def build_filter_details(raw: dict[str, str | None]) -> RepeaterFilterDetailsRes
     min_hash = re.search(r"minimal (\d+) bytes?", hash_reply)
     channels = re.match(r"^Geo: channels (.+)$", cleaned.get("filter geo channel") or "")
     geo_list = re.match(r"^Geo: (list .+)$", cleaned.get("filter geo list") or "")
+    air_limit, air_gate, air_neighbours = parse_air(raw.get("filter air"))
 
     return RepeaterFilterDetailsResponse(
         min_hash_bytes=_int(min_hash[1]) if min_hash else None,
@@ -344,6 +459,9 @@ def build_filter_details(raw: dict[str, str | None]) -> RepeaterFilterDetailsRes
         geo_stats=parse_geo(None, raw.get("filter stats geo")),
         geo_channels=channels[1].strip() if channels else None,
         geo_list=geo_list[1].strip() if geo_list else None,
+        air_limit=air_limit,
+        air_gate_enabled=air_gate,
+        air_neighbours=air_neighbours,
         raw=cleaned,
         truncated=[cmd for cmd, reply in raw.items() if is_truncated(reply)],
     )

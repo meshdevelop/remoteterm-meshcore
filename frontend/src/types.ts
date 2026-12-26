@@ -819,6 +819,40 @@ export interface FilterLoopState {
   top_types: FilterTypeCount[];
 }
 
+/** Made-up hops rule (`filter stats forged`, DMC 25 Dec 2026). */
+export interface FilterForgedState {
+  /** false while the hash list is empty */
+  active: boolean;
+  hashes: number;
+  run: number | null;
+  dropped: number | null;
+}
+
+/** Airtime gate (`filter stats air gate`, DMC 26 Dec 2026). */
+export interface FilterAirGateState {
+  enabled: boolean | null;
+  /** As sent: "10%", "0.1%" or "none" */
+  limit: string | null;
+  dropped: number | null;
+  /** 2-byte neighbour hashes over the limit right now */
+  over_limit: string[];
+  over_count: number | null;
+}
+
+export interface FilterAirNeighbour {
+  hash: string;
+  percent: number;
+  over: boolean;
+}
+
+/** The made-up hops list, read in pages (POST /contacts/{key}/repeater/filter-forged-list). */
+export interface RepeaterFilterForgedListResponse {
+  hashes: string[];
+  /** false when a page didn't arrive */
+  complete: boolean;
+  via_lan: boolean;
+}
+
 /** Packet filter of a DMC-based repeater (POST /contacts/{key}/repeater/filter). */
 export interface RepeaterFilterResponse {
   /** true: DMC filter present; false: other firmware; null: no reply */
@@ -829,10 +863,14 @@ export interface RepeaterFilterResponse {
   /** Airtime saved by not forwarding; 0 when none yet */
   saved_airtime_ms: number | null;
   hop_drops: FilterTypeCount[];
-  /** Geofence/loop commands exist (fork firmware); null when unknown */
+  /** Geofence commands exist (fork firmware); null when unknown */
   fork_available: boolean | null;
   geo: FilterGeoState | null;
   loop: FilterLoopState | null;
+  /** null on firmware without the rule */
+  forged?: FilterForgedState | null;
+  /** null on firmware without the airtime meter */
+  air_gate?: FilterAirGateState | null;
   raw: Record<string, string | null>;
   truncated: string[];
 }
@@ -847,6 +885,12 @@ export interface RepeaterFilterDetailsResponse {
   geo_stats: FilterGeoState | null;
   geo_channels: string | null;
   geo_list: string | null;
+  air_limit?: string | null;
+  air_gate_enabled?: boolean | null;
+  /** From `filter air`, busiest first; null on firmware without the meter */
+  air_neighbours?: FilterAirNeighbour[] | null;
+  /** Read with the details only over a LAN session */
+  forged_list?: RepeaterFilterForgedListResponse | null;
   raw: Record<string, string | null>;
   truncated: string[];
 }
