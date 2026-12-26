@@ -137,6 +137,30 @@ describe('PacketFilterPane', () => {
       expect(within(gateRow).getByText(/Cornmeister/)).toBeInTheDocument();
     });
 
+    it('lists the rules in the order the firmware applies them', () => {
+      renderPane(withRules);
+      const table = screen.getByRole('table', { name: 'Packet filter drops' });
+      const labels = within(table)
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.querySelector('td')?.textContent);
+      expect(labels).toEqual([
+        '1-byte path',
+        'Loop',
+        'Made-up hops',
+        'Airtime gate',
+        'Hop limit',
+        'Rate limit',
+        'Channel',
+        'Geofence',
+        'Malformed',
+      ]);
+      expect(within(table).getByText('Rate limit')).toHaveAttribute(
+        'title',
+        expect.stringMatching(/channel messages and group data are rate-limited last/)
+      );
+    });
+
     it('says when the made-up hops list is empty', () => {
       renderPane({ ...withRules, forged: { active: false, hashes: 0, run: null, dropped: null } });
       expect(within(row('Made-up hops')).getByText('list empty, inactive')).toBeInTheDocument();

@@ -336,6 +336,11 @@ the fork's firmware and the loop check (with its drops per packet type) wherever
   over a LAN session, where the pages cost no airtime; over LoRa a "Load list" button reads it on request
   (`POST /contacts/{key}/repeater/filter-forged-list`, which uses the LAN too when connected). Nothing in the pane
   changes these rules.
+- **Rows in the firmware's order.** The rules are listed in the order `Filter::allowPacketForward()` applies them, so
+  a packet stops at the first row that drops it: 1-byte path, Loop, Made-up hops, Airtime gate, Hop limit, Rate
+  limit, Channel, Geofence, Malformed. Two rows are approximate, explained in their tooltip: channel messages and
+  group data are rate-limited last, after the channel rules; and the Malformed count also holds channel messages too
+  short to be real, which are caught just before the channel rules.
 - Replies are parsed leniently; unmatched replies are shown raw, cut-off replies are flagged, and a missing reply
   shows "no reply" for that row only.
 - There is no total row: under dry run one packet can be counted by several rules.
