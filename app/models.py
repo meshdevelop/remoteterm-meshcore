@@ -882,6 +882,37 @@ class FilterLoopState(BaseModel):
     )
 
 
+class FilterForgedState(BaseModel):
+    """Made-up hops rule from `filter stats forged` (DMC, 25 Dec 2026)."""
+
+    active: bool = Field(description="False while the hash list is empty")
+    hashes: int = Field(default=0, description="Entries on the list (up to 128)")
+    run: int | None = Field(default=None, description="Hops from the start that must all be listed")
+    dropped: int | None = None
+
+
+class FilterAirGateState(BaseModel):
+    """Airtime gate from `filter stats air gate` (DMC, 26 Dec 2026)."""
+
+    enabled: bool | None = None
+    limit: str | None = Field(
+        default=None, description="As sent: `10%`, `0.1%`, or `none` (no legal limit known)"
+    )
+    dropped: int | None = None
+    over_limit: list[str] = Field(
+        default_factory=list, description="Neighbours (2-byte hash, hex) over the limit right now"
+    )
+    over_count: int | None = None
+
+
+class FilterAirNeighbour(BaseModel):
+    """One neighbour from `filter air`: its airtime share over the past hour."""
+
+    hash: str = Field(description="First 2 bytes of the neighbour's hash, hex")
+    percent: float
+    over: bool = Field(default=False, description="At or over the limit")
+
+
 class RepeaterFilterResponse(BaseModel):
     """Packet filter settings and drop statistics of a DMC-based repeater.
 
@@ -910,6 +941,13 @@ class RepeaterFilterResponse(BaseModel):
     loop: FilterLoopState | None = Field(
         default=None, description="From `filter stats loop`; None without a loop check"
     )
+    forged: FilterForgedState | None = Field(
+        default=None, description="From `filter stats forged`; None on firmware without the rule"
+    )
+    air_gate: FilterAirGateState | None = Field(
+        default=None,
+        description="From `filter stats air gate`; None on firmware without the airtime meter",
+    )
     raw: dict[str, str | None] = Field(default_factory=dict)
     truncated: list[str] = Field(
         default_factory=list, description="Commands whose reply was cut off (ends in `..`)"
@@ -928,8 +966,26 @@ class RepeaterFilterDetailsResponse(BaseModel):
     geo_stats: FilterGeoState | None = Field(default=None, description="From `filter stats geo`")
     geo_channels: str | None = None
     geo_list: str | None = Field(default=None, description="Geofence list status as sent")
+    air_limit: str | None = Field(default=None, description="From `filter air`: limit as sent")
+    air_gate_enabled: bool | None = None
+    air_neighbours: list[FilterAirNeighbour] | None = Field(
+        default=None,
+        description="From `filter air`, busiest first; None on firmware without the meter",
+    )
+    forged_list: RepeaterFilterForgedListResponse | None = Field(
+        default=None,
+        description="`filter forged list`, fetched with the details only over a LAN session",
+    )
     raw: dict[str, str | None] = Field(default_factory=dict)
     truncated: list[str] = Field(default_factory=list)
+
+
+class RepeaterFilterForgedListResponse(BaseModel):
+    """The made-up hops list, read in pages (`filter forged list [from]`)."""
+
+    hashes: list[str] = Field(default_factory=list, description="2- or 3-byte hashes, hex")
+    complete: bool = Field(description="False when a page didn't arrive or didn't parse")
+    via_lan: bool = Field(default=False, description="Read over the LAN session")
 
 
 class LppSensor(BaseModel):

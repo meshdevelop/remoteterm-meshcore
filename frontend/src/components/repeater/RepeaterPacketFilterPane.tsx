@@ -1,13 +1,51 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { api } from '../../api';
 import { cn } from '@/lib/utils';
 import { Separator } from '../ui/separator';
 import { RepeaterPane, RefreshIcon, NotFetched, KvRow, formatDuration } from './repeaterPaneShared';
 import type {
+  Contact,
   FilterTypeCount,
   PaneState,
   RepeaterFilterDetailsResponse,
+  RepeaterFilterForgedListResponse,
   RepeaterFilterResponse,
 } from '../../types';
+
+const REPEATER_TYPE = 2;
+
+/**
+ * A repeater's name for a 2- or 3-byte path hash: the known repeaters whose key
+ * starts with it. Several matches show the first with a question mark.
+ */
+function hashName(hash: string, contacts: Contact[]): { name: string; title?: string } | null {
+  const prefix = hash.toLowerCase();
+  const matches = contacts.filter(
+    (c) => c.type === REPEATER_TYPE && c.name && c.public_key.toLowerCase().startsWith(prefix)
+  );
+  if (matches.length === 0) return null;
+  if (matches.length === 1) return { name: matches[0].name as string };
+  return { name: `${matches[0].name}?`, title: matches.map((c) => c.name).join(', ') };
+}
+
+function HashLabel({ hash, contacts }: { hash: string; contacts: Contact[] }) {
+  const named = hashName(hash, contacts);
+  if (!named) return <span className="font-mono">{hash}</span>;
+  return (
+    <span title={named.title ? `${hash}: ${named.title}` : hash}>
+      {named.name} <span className="font-mono text-muted-foreground">{hash}</span>
+    </span>
+  );
+}
+
+function joined(items: ReactNode[]): ReactNode {
+  return items.map((item, i) => (
+    <span key={i}>
+      {i > 0 && ' · '}
+      {item}
+    </span>
+  ));
+}
 
 const BADGE = 'text-[0.625rem] uppercase tracking-wider px-1.5 py-0.5 rounded';
 
@@ -57,9 +95,81 @@ function RuleRow({
   );
 }
 
-function Details({ data }: { data: RepeaterFilterDetailsResponse }) {
+function ForgedList({
+  publicKey,
+  contacts,
+  fromDetails,
+  listed,
+  disabled,
+}: {
+  publicKey: string;
+  contacts: Contact[];
+  fromDetails: RepeaterFilterForgedListResponse | null;
+  listed: number;
+  disabled?: boolean;
+}) {
+  const [loaded, setLoaded] = useState<RepeaterFilterForgedListResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const list = fromDetails ?? loaded;
+
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setLoaded(await api.repeaterFilterForgedList(publicKey));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load the list');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (!list) {
+    return (
+      <span className="inline-flex flex-wrap items-center justify-end gap-x-2">
+        <span>{listed} hashes</span>
+        <button
+          type="button"
+          onClick={load}
+          disabled={disabled || loading}
+          className="text-xs text-primary hover:underline disabled:opacity-50"
+          title="Reads the list in pages: several LoRa messages without a LAN connection"
+        >
+          {loading ? 'Loading…' : 'Load list (several LoRa messages)'}
+        </button>
+        {error && <span className="text-xs text-destructive">{error}</span>}
+      </span>
+    );
+  }
+  return (
+    <span>
+      {list.hashes.length === 0
+        ? 'empty'
+        : joined(list.hashes.map((h) => <HashLabel key={h} hash={h} contacts={contacts} />))}
+      {!list.complete && (
+        <span className="text-xs text-warning"> (incomplete: a page didn&apos;t arrive)</span>
+      )}
+    </span>
+  );
+}
+
+function Details({
+  data,
+  forged,
+  publicKey,
+  contacts,
+  disabled,
+}: {
+  data: RepeaterFilterDetailsResponse;
+  forged: RepeaterFilterResponse['forged'];
+  publicKey: string;
+  contacts: Contact[];
+  disabled?: boolean;
+}) {
   const hash = data.hash;
   const geo = data.geo_stats;
+  const neighbours = data.air_neighbours ?? null;
   return (
     <div className="space-y-0.5">
       <KvRow
@@ -125,6 +235,39 @@ function Details({ data }: { data: RepeaterFilterDetailsResponse }) {
           <KvRow label="Geofence list" value={data.geo_list ?? <NoReply />} />
         </>
       )}
+      {neighbours && (
+        <KvRow
+          label="Airtime per neighbour"
+          value={
+            <span title={`Past hour, busiest first; limit ${data.air_limit ?? '?'}`}>
+              {neighbours.length === 0
+                ? 'no neighbours heard'
+                : joined(
+                    neighbours.map((n) => (
+                      <span key={n.hash} className={cn(n.over && 'text-warning')}>
+                        <HashLabel hash={n.hash} contacts={contacts} /> {n.percent}%
+                        {n.over && ' (over)'}
+                      </span>
+                    ))
+                  )}
+            </span>
+          }
+        />
+      )}
+      {(data.forged_list || forged?.active) && (
+        <KvRow
+          label="Made-up hops list"
+          value={
+            <ForgedList
+              publicKey={publicKey}
+              contacts={contacts}
+              fromDetails={data.forged_list ?? null}
+              listed={forged?.hashes ?? 0}
+              disabled={disabled}
+            />
+          }
+        />
+      )}
     </div>
   );
 }
@@ -137,7 +280,11 @@ export function PacketFilterPane({
   details,
   detailsState,
   onLoadDetails,
+  publicKey,
+  contacts = [],
 }: {
+  publicKey: string;
+  contacts?: Contact[];
   data: RepeaterFilterResponse | null;
   state: PaneState;
   onRefresh: () => void;
@@ -149,6 +296,8 @@ export function PacketFilterPane({
   const dryRun = data?.dry_run === true;
   const geo = data?.geo ?? null;
   const loop = data?.loop ?? null;
+  const forged = data?.forged ?? null;
+  const airGate = data?.air_gate ?? null;
   const totals = data?.totals ?? null;
 
   return (
@@ -273,6 +422,44 @@ export function PacketFilterPane({
                   }
                 />
               )}
+              {forged && (
+                <RuleRow
+                  label="Made-up hops"
+                  value={forged.active ? count(forged.dropped) : '–'}
+                  detail={
+                    forged.active
+                      ? `${forged.hashes} hashes · first ${forged.run ?? '?'} hops listed`
+                      : 'list empty, inactive'
+                  }
+                />
+              )}
+              {airGate && (
+                <RuleRow
+                  label="Airtime gate"
+                  value={count(airGate.dropped)}
+                  detail={
+                    <span className="inline-flex flex-wrap items-center gap-x-1.5">
+                      <OnOffBadge on={airGate.enabled} />
+                      {airGate.limit && (
+                        <span>
+                          limit{' '}
+                          {airGate.limit === 'none' ? 'none for this frequency' : airGate.limit}
+                        </span>
+                      )}
+                      {airGate.over_limit.length > 0 && (
+                        <span>
+                          · over:{' '}
+                          {joined(
+                            airGate.over_limit.map((h) => (
+                              <HashLabel key={h} hash={h} contacts={contacts} />
+                            ))
+                          )}
+                        </span>
+                      )}
+                    </span>
+                  }
+                />
+              )}
             </tbody>
           </table>
 
@@ -320,7 +507,13 @@ export function PacketFilterPane({
             ) : !details ? (
               <NotFetched />
             ) : (
-              <Details data={details} />
+              <Details
+                data={details}
+                forged={forged}
+                publicKey={publicKey}
+                contacts={contacts}
+                disabled={disabled}
+              />
             )}
           </div>
         </div>

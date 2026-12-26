@@ -38,10 +38,11 @@ pull requests, each section below is written so it can be used as the body of an
 | 23 | Messages read in the open conversation stay read after a refresh | always on | [→](#23-messages-read-in-the-open-conversation) |
 | 24 | No CSS containment on scroll areas (Safari drifting sidebar) | always on | [→](#24-no-css-containment-on-scroll-areas) |
 | 25 | Message box sized by the browser (Safari sidebar creeping while typing) | browsers with `field-sizing` | [→](#25-message-box-sized-by-the-browser) |
+| 26 | Safari: sidebar redrawn after window switches and scrolling | Safari only | [→](#26-safari-sidebar-redrawn-after-window-switches-and-scrolling) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from sections 9 (restart behaviour),
-10 – 13, 15, 16, 18 – 20 and 22 – 25.
+10 – 13, 15, 16, 18 – 20 and 22 – 26.
 
 ### Fit with upstream's guiding principles
 
@@ -317,19 +318,30 @@ the fork's firmware and the loop check (with its drops per packet type) wherever
 
 - Fetched over the mesh like the other panes, with a fixed set of read-only `filter` commands (admin login).
   `filter` goes first; on other firmware the pane stops there and says so, so other repeaters cost one request.
-- Load All fetches the basic set (5 commands: `filter`, `filter stats air`, `filter stats hops`, `filter geo`,
-  `filter stats loop`); the "Packet Filter details" sub-section (own refresh icon, like Advert Intervals) fetches limits, per-rule
-  breakdowns and the geofence statistics on demand.
+- Load All fetches the basic set (7 commands: `filter`, `filter stats air`, `filter stats hops`, `filter geo`,
+  `filter stats loop`, `filter stats forged`, `filter stats air gate`); the "Packet Filter details" sub-section (own
+  refresh icon, like Advert Intervals) fetches limits, per-rule breakdowns, the geofence statistics and the airtime
+  per neighbour on demand. With a LAN session (section 17) all of these go over Wi-Fi.
 - **Loop check, two reply formats.** The loop check was this fork's until DMC built its own (18 Dec 2026); the fork
   uses DMC's since then. The pane reads `filter stats loop` in both formats: DMC's (`Filter: loop check on, no loops
   dropped`, or `Loop check on: dropped 61` with a `Types: 05:40, 04:15, 02:6` line) and the fork's older one
   (`Loop stats: on, dropped 12, top 05:9 04:3`). The loop row shows on stock DMC too, independent of the geofence.
   Not `filter loop`: DMC's reply to it has no count.
+- **Made-up hops and airtime gate** (DMC, 25 and 26 Dec 2026). Two rows from `filter stats forged`
+  (`Forged: 52 hashes, run 3, dropped 17`, or `Filter: forged list empty, inactive`) and `filter stats air gate`
+  (`Air gate: on, limit 10%, dropped 17, over limit 2: A1B2, C3D4`), shown only when the firmware has them; the
+  neighbours over the limit are named where a known repeater's key starts with the 2-byte hash (a `?` when several
+  do). The details add **Airtime per neighbour** from `filter air` (the past hour, busiest first) and the **Made-up
+  hops list** (`filter forged list`, read in pages that end in `more: <n>`). The list comes with the details only
+  over a LAN session, where the pages cost no airtime; over LoRa a "Load list" button reads it on request
+  (`POST /contacts/{key}/repeater/filter-forged-list`, which uses the LAN too when connected). Nothing in the pane
+  changes these rules.
 - Replies are parsed leniently; unmatched replies are shown raw, cut-off replies are flagged, and a missing reply
   shows "no reply" for that row only.
 - There is no total row: under dry run one packet can be counted by several rules.
 
-**API.** `POST /contacts/{key}/repeater/filter`, `POST /contacts/{key}/repeater/filter-details`.
+**API.** `POST /contacts/{key}/repeater/filter`, `POST /contacts/{key}/repeater/filter-details`,
+`POST /contacts/{key}/repeater/filter-forged-list`.
 
 ## 14. Session login
 
@@ -467,7 +479,8 @@ each set bit, e.g. `8 (radio watchdog)`, with a tooltip explaining each one. The
 | 1 | pool full | a packet was dropped: no packet buffer free |
 | 2 | channel busy | the channel stayed busy too long before a send (CAD timeout) |
 | 4 | RX start timeout | the radio was out of receive mode for over 8 s |
-| 8 | radio watchdog | no radio activity for longer than the watchdog time (5 min by default, observer builds only), so the radio was restarted; a quiet night can do this |
+| 8 | watchdog | firmware from late December 2026: the node was restarted by its watchdog (nRF52 only; not cleared by `clear stats`). Older firmware: the radio watchdog |
+| 16 | radio watchdog | no radio activity for longer than the watchdog time (5 min by default, observer builds only), so the radio was restarted; a quiet night can do this. It was 8 before upstream MeshCore added the watchdog reboot |
 | 256 | role-specific | repeater: an admin CLI message with invalid text |
 
 Other bits show as `bit N`. Code: `frontend/src/utils/repeaterErrorFlags.ts`.
@@ -500,6 +513,16 @@ CSS `field-sizing: content` (Safari 26.2+, Chrome 123+, Firefox 152+) now size t
 40–160 px, and the script only runs in older browsers. Tested in Safari: with the browser sizing the box, the sidebar's
 scroll position no longer changes while typing. Code: `supportsFieldSizing()` in
 `frontend/src/components/MessageInput.tsx`.
+
+## 26. Safari: sidebar redrawn after window switches and scrolling
+
+Sections 24 and 25 removed two triggers of the drifting sidebar in Safari, but it still happened, for example after
+switching between windows a few times: the hover highlight ended up rows away from the pointer until a reload. The cause
+is still unknown, so this is a workaround for the symptom. In Safari only, the sidebar's list is redrawn from scratch
+when the window becomes active or visible again, and 250 ms after scrolling stops: its scroll position is moved by a
+pixel and back, and it gets its own compositing layer (`will-change: transform`) for one frame. That should snap the
+drawing back under the pointer, as a reload does. Other browsers are left alone. Code:
+`frontend/src/hooks/useSafariScrollResync.ts`, used in `Sidebar.tsx`.
 
 ## Suggested upstream issues
 
