@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { api } from '../../api';
+import { toast } from '../ui/sonner';
 import { cn } from '@/lib/utils';
 import { Separator } from '../ui/separator';
 import { RepeaterPane, RefreshIcon, NotFetched, KvRow, formatDuration } from './repeaterPaneShared';
@@ -105,18 +106,39 @@ function ForgedList({
   contacts,
   fromDetails,
   listed,
+  run,
   disabled,
 }: {
   publicKey: string;
   contacts: Contact[];
   fromDetails: RepeaterFilterForgedListResponse | null;
   listed: number;
+  run: number | null;
   disabled?: boolean;
 }) {
   const [loaded, setLoaded] = useState<RepeaterFilterForgedListResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const list = fromDetails ?? loaded;
+
+  const copyToRemoteTerm = async (hashes: string[]) => {
+    setCopying(true);
+    try {
+      const saved = await api.updateSettings({
+        made_up_hops_list: hashes,
+        ...(run != null ? { made_up_hops_run: run } : {}),
+      });
+      toast.success(
+        `Copied ${hashes.length} hashes (first ${saved.made_up_hops_run ?? run ?? 3} hops) to RemoteTerm's made-up hops filter` +
+          (saved.made_up_hops_filter ? '' : '; switch it on in Settings')
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to copy the list');
+    } finally {
+      setCopying(false);
+    }
+  };
 
   const load = async () => {
     setLoading(true);
@@ -154,6 +176,21 @@ function ForgedList({
         : joined(list.hashes.map((h) => <HashLabel key={h} hash={h} contacts={contacts} />))}
       {!list.complete && (
         <span className="text-xs text-warning"> (incomplete: a page didn&apos;t arrive)</span>
+      )}
+      {list.hashes.length > 0 && (
+        <button
+          type="button"
+          onClick={() => copyToRemoteTerm(list.hashes)}
+          disabled={disabled || copying || !list.complete}
+          className="ml-2 text-xs text-primary hover:underline disabled:opacity-50"
+          title={
+            list.complete
+              ? "Replaces the list (and the number of hops) of RemoteTerm's own made-up hops filter"
+              : 'Load the whole list first'
+          }
+        >
+          {copying ? 'Copying…' : "Use in RemoteTerm's filter"}
+        </button>
       )}
     </span>
   );
@@ -268,6 +305,7 @@ function Details({
               contacts={contacts}
               fromDetails={data.forged_list ?? null}
               listed={forged?.hashes ?? 0}
+              run={forged?.run ?? null}
               disabled={disabled}
             />
           }

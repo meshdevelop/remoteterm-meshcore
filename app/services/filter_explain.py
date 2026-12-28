@@ -27,6 +27,7 @@ FILTER_LABELS = {
     "malformed": "Malformed",
     "one_byte": "1-byte path",
     "repeated_hop": "Repeated hop",
+    "made_up_hops": "Made-up hops",
     "age": "Too old/new",
     "replay": "Replayed",
     "geofence": "Geofence",
@@ -51,6 +52,9 @@ class ExplainHop(BaseModel):
         "later = a later occurrence, ignored",
     )
     vote: Literal["in", "out"] | None = None
+    made_up: bool = Field(
+        default=False, description="On the made-up hops list (made_up_hops_list setting)"
+    )
 
 
 class ExplainRoute(BaseModel):
@@ -225,6 +229,7 @@ async def _explain_route(
         located = await located_repeaters_for_hops(hops, use_map=use_map)
 
     counts = Counter(hops)
+    listed = {h.lower() for h in settings.made_up_hops_list}
     seen: set[str] = set()
     explained: list[ExplainHop] = []
     for i, hop in enumerate(hops):
@@ -247,7 +252,15 @@ async def _explain_route(
                         inside=d <= settings.geofence_radius_km,
                     )
                 )
-        explained.append(ExplainHop(index=i + 1, hop=hop, candidates=candidates, repeated=repeated))
+        explained.append(
+            ExplainHop(
+                index=i + 1,
+                hop=hop,
+                candidates=candidates,
+                repeated=repeated,
+                made_up=hop in listed,
+            )
+        )
 
     if not geofence_active(settings):
         return ExplainRoute(

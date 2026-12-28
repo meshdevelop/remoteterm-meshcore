@@ -6,7 +6,12 @@ from typing import Any, TypedDict, Unpack
 import aiosqlite
 
 from app.database import db
-from app.models import DEFAULT_SEND_GAP_SECONDS, AppSettings
+from app.models import (
+    DEFAULT_SEND_GAP_SECONDS,
+    MADE_UP_HOPS_RUN_MAX,
+    MADE_UP_HOPS_RUN_MIN,
+    AppSettings,
+)
 from app.path_utils import bucket_path_hash_widths, bucket_region_scope, parse_packet_envelope
 from app.telemetry_interval import DEFAULT_TELEMETRY_INTERVAL_HOURS
 
@@ -30,6 +35,7 @@ _JSON_COLUMNS = frozenset(
         "tracked_telemetry_contacts",
         "auto_resend_ignore_repeaters",
         "geofence_channels",
+        "made_up_hops_list",
     }
 )
 _DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
@@ -66,6 +72,9 @@ class SettingsUpdate(TypedDict, total=False):
     malformed_filter: bool | None
     one_byte_filter: bool | None
     repeated_hop_filter: bool | None
+    made_up_hops_filter: bool | None
+    made_up_hops_list: list[str] | None
+    made_up_hops_run: int | None
     map_import_enabled: bool | None
     map_import_radius_km: float | None
     map_import_last_at: int | None
@@ -173,6 +182,12 @@ class AppSettingsRepository:
             malformed_filter=bool(_number_column(row, "malformed_filter", int, 0)),
             one_byte_filter=bool(_number_column(row, "one_byte_filter", int, 0)),
             repeated_hop_filter=bool(_number_column(row, "repeated_hop_filter", int, 0)),
+            made_up_hops_filter=bool(_number_column(row, "made_up_hops_filter", int, 0)),
+            made_up_hops_list=_json_column(row, "made_up_hops_list", []),
+            made_up_hops_run=min(
+                max(_number_column(row, "made_up_hops_run", int, 3), MADE_UP_HOPS_RUN_MIN),
+                MADE_UP_HOPS_RUN_MAX,
+            ),
             map_import_enabled=bool(_number_column(row, "map_import_enabled", int, 0)),
             map_import_radius_km=_number_column(row, "map_import_radius_km", float, 300.0),
             map_import_last_at=_number_column(row, "map_import_last_at", int, None),

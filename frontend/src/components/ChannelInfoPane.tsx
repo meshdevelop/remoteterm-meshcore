@@ -240,6 +240,7 @@ function filteredTotal(detail: ChannelDetail): number {
     counts.malformed,
     counts.one_byte,
     counts.repeated_hop,
+    counts.made_up_hops,
   ].reduce((sum, c) => sum + (c?.all_time ?? 0), 0);
 }
 

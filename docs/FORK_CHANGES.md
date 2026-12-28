@@ -39,10 +39,11 @@ pull requests, each section below is written so it can be used as the body of an
 | 24 | No CSS containment on scroll areas (Safari drifting sidebar) | always on | [→](#24-no-css-containment-on-scroll-areas) |
 | 25 | Message box sized by the browser (Safari sidebar creeping while typing) | browsers with `field-sizing` | [→](#25-message-box-sized-by-the-browser) |
 | 26 | Safari: sidebar redrawn after window switches and scrolling | Safari only | [→](#26-safari-sidebar-redrawn-after-window-switches-and-scrolling) |
+| 27 | Made-up hops filter (the repeater's `filter forged` list, applied by RemoteTerm) | off | [→](#27-made-up-hops-filter) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from sections 9 (restart behaviour),
-10 – 13, 15, 16, 18 – 20 and 22 – 26.
+10 – 13, 15, 16, 18 – 20 and 22 – 27.
 
 ### Fit with upstream's guiding principles
 
@@ -528,6 +529,28 @@ when the window becomes active or visible again, and 250 ms after scrolling stop
 pixel and back, and it gets its own compositing layer (`will-change: transform`) for one frame. That should snap the
 drawing back under the pointer, as a reload does. Other browsers are left alone. Code:
 `frontend/src/hooks/useSafariScrollResync.ts`, used in `Sidebar.tsx`.
+
+## 27. Made-up hops filter
+
+**Problem.** A spam generator puts real repeaters' hashes from one fixed list in front of its path, so its messages
+look relayed. Those hops can't be placed, or are placed wrongly, so the geofence can keep the message: on 28 Dec a
+message starting `B464 -> 8364 -> FB74` was kept because B464 had no known location. DMC repeater firmware drops
+these floods with `filter forged` (section 13): a path whose first `run` hops are all on the list.
+
+**What it does.** RemoteTerm applies the same rule itself, on the channels the geofence is on for, as a filter of
+its own (`made_up_hops`, counted and shown in the packet feed like the others). It's checked before the geofence,
+as in the firmware. Settings → Messaging: on/off (off by default), the number of hops (2 – 8, default 3) and the
+list (up to 128 2- or 3-byte hashes; the repeater's reply can be pasted as it is). A 3-byte hop only matches a
+3-byte entry, 1-byte paths never match. In the repeater's Packet Filter details, "Use in RemoteTerm's filter" copies
+the repeater's list and run; it's disabled for an incomplete list. "Why was this kept?" lists the rule with the hops
+it matched, and marks every listed hop in the route ("on the made-up hops list").
+
+The listed hashes don't count as inside the circle: they belong to real repeaters, often elsewhere (FB74 in that
+message is also a repeater 51 km away), so treating them as locations would swing real routes' votes.
+
+**Settings.** `app_settings.made_up_hops_filter`, `made_up_hops_list` (JSON), `made_up_hops_run` (fork migration 13).
+Code: `made_up_hops_start()` and `normalize_made_up_hops()` in `app/path_utils.py`, the check in
+`services/channel_filters.py`.
 
 ## Suggested upstream issues
 

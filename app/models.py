@@ -435,6 +435,7 @@ class ChannelFilteredCounts(BaseModel):
     malformed: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
     one_byte: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
     repeated_hop: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
+    made_up_hops: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
 
 
 class ChannelDetail(BaseModel):
@@ -1295,6 +1296,10 @@ MAX_REPLAY_FILTER_HOURS = 168
 MAX_GEOFENCE_RADIUS_KM = 1000
 MAX_GEOFENCE_REPLY_WINDOW_MINUTES = 1440
 MAX_MAP_IMPORT_RADIUS_KM = 2000
+# Same limits as the repeater firmware's `filter forged` (ForgedHops.h)
+MADE_UP_HOPS_RUN_MIN = 2
+MADE_UP_HOPS_RUN_MAX = 8
+MADE_UP_HOPS_MAX_ENTRIES = 128
 MAX_MESSAGE_AGE_LIMIT_MINUTES = 10080
 
 
@@ -1478,6 +1483,23 @@ class AppSettings(BaseModel):
             "Hide incoming channel messages whose route (2+ byte hashes) contains the "
             "same hop twice: a repeater forwards a packet only once, so this is a forged path"
         ),
+    )
+    made_up_hops_filter: bool = Field(
+        default=False,
+        description=(
+            "On the channels the geofence is on for, hide messages whose path starts with "
+            "made_up_hops_run hops that are all on made_up_hops_list (DMC's `filter forged`)"
+        ),
+    )
+    made_up_hops_list: list[str] = Field(
+        default_factory=list,
+        description="2- or 3-byte repeater hashes (hex, upper case) a spam generator puts in front of its path",
+    )
+    made_up_hops_run: int = Field(
+        default=3,
+        ge=MADE_UP_HOPS_RUN_MIN,
+        le=MADE_UP_HOPS_RUN_MAX,
+        description="How many hops from the start must all be on the list",
     )
     map_import_enabled: bool = Field(
         default=False,

@@ -2,7 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 
 vi.mock('../api', () => ({
-  api: { repeaterFilterForgedList: vi.fn() },
+  api: { repeaterFilterForgedList: vi.fn(), updateSettings: vi.fn() },
+}));
+
+vi.mock('../components/ui/sonner', () => ({
+  toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
 }));
 
 import { api } from '../api';
@@ -117,6 +121,7 @@ function row(label: string) {
 describe('PacketFilterPane', () => {
   beforeEach(() => {
     vi.mocked(api.repeaterFilterForgedList).mockReset();
+    vi.mocked(api.updateSettings).mockReset();
   });
 
   describe('made-up hops and airtime gate', () => {
@@ -196,6 +201,32 @@ describe('PacketFilterPane', () => {
       expect(value).toHaveTextContent('Eenrum? 011E · 0490');
       expect(screen.getByTitle('011E: Eenrum, Ezinge')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Load list/ })).not.toBeInTheDocument();
+    });
+
+    it("copies a complete list and the run to RemoteTerm's own filter", async () => {
+      vi.mocked(api.updateSettings).mockResolvedValue({
+        made_up_hops_run: 3,
+        made_up_hops_filter: false,
+      } as never);
+      renderPane(withRules, {
+        ...NO_DETAILS,
+        forged_list: { hashes: ['011E', '0490'], complete: true, via_lan: true },
+      });
+      fireEvent.click(screen.getByRole('button', { name: "Use in RemoteTerm's filter" }));
+      await waitFor(() =>
+        expect(api.updateSettings).toHaveBeenCalledWith({
+          made_up_hops_list: ['011E', '0490'],
+          made_up_hops_run: 3,
+        })
+      );
+    });
+
+    it('does not copy an incomplete list', () => {
+      renderPane(withRules, {
+        ...NO_DETAILS,
+        forged_list: { hashes: ['011E'], complete: false, via_lan: false },
+      });
+      expect(screen.getByRole('button', { name: "Use in RemoteTerm's filter" })).toBeDisabled();
     });
 
     it('loads the list on demand without a LAN connection', async () => {
