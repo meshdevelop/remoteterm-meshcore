@@ -73,6 +73,7 @@ const explanation: FilterExplanation = {
           hop: '8888',
           repeated: 'first',
           vote: 'in',
+          made_up: true,
           candidates: [
             { name: 'Ams Zuidas', lat: 52.3367, lon: 4.8737, distance_km: 4.1, inside: true },
           ],
@@ -123,6 +124,7 @@ describe('PathModal filter explanation', () => {
     expect(mockGetFilterExplanation).toHaveBeenCalledWith(22662);
     expect(screen.getByText('would hide')).toBeInTheDocument();
     expect(screen.getByText(/repeated: inside only/)).toBeInTheDocument();
+    expect(screen.getByText(/on the made-up hops list/)).toBeInTheDocument();
     expect(screen.getByText(/1 of 2 inside → keep/)).toBeInTheDocument();
   });
 

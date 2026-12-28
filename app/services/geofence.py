@@ -32,8 +32,10 @@ window after one of our own messages on that channel, so replies to us from
 inside the circle are not lost.
 
 A sender can prepend made-up hops to a path, but cannot remove the real
-repeaters that forward the packet afterwards. This filter does not check
-for that (yet); see the work brief for the plausibility-check idea.
+repeaters that forward the packet afterwards. A path that starts with hops
+from a known list is caught before this filter by the made-up hops filter
+(``made_up_hops_start`` in ``path_utils.py``); listed hashes are not used as
+locations here.
 """
 
 import logging

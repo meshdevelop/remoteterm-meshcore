@@ -14,7 +14,7 @@ from app.migrations import get_version, run_migrations, set_version
 from app.migrations.fork import get_fork_version
 from tests.test_migrations.conftest import LATEST_SCHEMA_VERSION
 
-LATEST_FORK_VERSION = 12
+LATEST_FORK_VERSION = 13
 
 # A column or table from each fork migration, to check the fork schema is complete.
 FORK_SCHEMA = [
@@ -30,6 +30,7 @@ FORK_SCHEMA = [
     ("server_passwords", None),  # fork 10
     ("auth_sessions", None),  # fork 11
     ("repeater_lan_settings", None),  # fork 12
+    ("app_settings", "made_up_hops_list"),  # fork 13
 ]
 # Upstream's 070 – 072.
 UPSTREAM_SCHEMA = [
@@ -159,7 +160,8 @@ class TestLegacyNumberingConversion:
 
         await _start(path)
 
-        assert await _versions(path) == (72, 12)
+        # converted to fork 12, then the newer fork migrations run
+        assert await _versions(path) == (72, LATEST_FORK_VERSION)
         async with aiosqlite.connect(path) as conn:
             cursor = await conn.execute("SELECT filter_geofence FROM channels WHERE key = 'AA'")
             assert (await cursor.fetchone())[0] == 0

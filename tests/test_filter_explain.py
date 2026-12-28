@@ -86,6 +86,34 @@ async def test_spam_of_4_dec_kept_by_geofence():
     assert repeated.hit and not repeated.enabled and "8888" in repeated.detail
 
 
+# 28 Dec: B464 -> 8364 -> FB74 -> 3336, the first three on the made-up hops list
+MADE_UP_PATH = "b4648364fb743336"
+MADE_UP_LIST = ["B464", "8364", "FB74", "011E"]
+
+
+@pytest.mark.asyncio
+async def test_made_up_hops_reported_and_marked():
+    await AppSettingsRepository.update(made_up_hops_filter=True, made_up_hops_list=MADE_UP_LIST)
+    msg_id = await _store("Bassie: hallo", path=MADE_UP_PATH, path_len=4)
+    e = await explain_channel_message(msg_id)
+    assert e is not None
+    assert e.summary.startswith("Would now be hidden: made-up hops")
+    check = next(c for c in e.basic if c.reason == "made_up_hops")
+    assert check.enabled and check.hit
+    assert check.detail == "first 3 hops on the list: B464, 8364, FB74"
+    assert [h.made_up for h in e.routes[0].hops] == [True, True, True, False]
+
+
+@pytest.mark.asyncio
+async def test_made_up_hops_off_still_says_what_it_would_do():
+    await AppSettingsRepository.update(made_up_hops_list=MADE_UP_LIST)
+    msg_id = await _store("Bassie: hallo", path=MADE_UP_PATH, path_len=4)
+    e = await explain_channel_message(msg_id)
+    assert e is not None
+    check = next(c for c in e.basic if c.reason == "made_up_hops")
+    assert check.hit and not check.enabled
+
+
 @pytest.mark.asyncio
 async def test_repeated_hop_filter_on_reports_hide():
     await AppSettingsRepository.update(repeated_hop_filter=True)

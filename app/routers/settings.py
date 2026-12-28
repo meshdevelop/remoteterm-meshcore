@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.models import (
     CONTACT_TYPE_REPEATER,
+    MADE_UP_HOPS_RUN_MAX,
+    MADE_UP_HOPS_RUN_MIN,
     MAX_GEOFENCE_RADIUS_KM,
     MAX_GEOFENCE_REPLY_WINDOW_MINUTES,
     MAX_MAP_IMPORT_RADIUS_KM,
@@ -17,7 +19,7 @@ from app.models import (
     MapRepeaterLocation,
     TelemetryHistoryEntry,
 )
-from app.path_utils import normalize_repeater_prefixes
+from app.path_utils import normalize_made_up_hops, normalize_repeater_prefixes
 from app.region_scope import normalize_region_scope
 from app.repository import (
     AppSettingsRepository,
@@ -202,6 +204,20 @@ class AppSettingsUpdate(BaseModel):
     repeated_hop_filter: bool | None = Field(
         default=None,
         description="Hide channel messages whose route contains the same hop hash twice",
+    )
+    made_up_hops_filter: bool | None = Field(
+        default=None,
+        description="On geofenced channels, hide messages whose path starts with listed hops",
+    )
+    made_up_hops_list: list[str] | None = Field(
+        default=None,
+        description="2- or 3-byte repeater hashes (hex); also accepts one comma-separated entry",
+    )
+    made_up_hops_run: int | None = Field(
+        default=None,
+        ge=MADE_UP_HOPS_RUN_MIN,
+        le=MADE_UP_HOPS_RUN_MAX,
+        description="How many hops from the start must all be listed",
     )
     map_import_enabled: bool | None = Field(
         default=None,
@@ -478,6 +494,15 @@ async def update_settings(update: AppSettingsUpdate) -> AppSettings:
         kwargs["one_byte_filter"] = update.one_byte_filter
     if update.repeated_hop_filter is not None:
         kwargs["repeated_hop_filter"] = update.repeated_hop_filter
+    if update.made_up_hops_filter is not None:
+        kwargs["made_up_hops_filter"] = update.made_up_hops_filter
+    if update.made_up_hops_list is not None:
+        try:
+            kwargs["made_up_hops_list"] = normalize_made_up_hops(update.made_up_hops_list)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if update.made_up_hops_run is not None:
+        kwargs["made_up_hops_run"] = update.made_up_hops_run
     if update.map_import_enabled is not None:
         kwargs["map_import_enabled"] = update.map_import_enabled
     if update.map_import_radius_km is not None:

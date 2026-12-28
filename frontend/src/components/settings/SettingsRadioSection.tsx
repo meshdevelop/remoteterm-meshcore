@@ -216,6 +216,9 @@ export function SettingsRadioSection({
   const [malformedFilter, setMalformedFilter] = useState(false);
   const [oneByteFilter, setOneByteFilter] = useState(false);
   const [repeatedHopFilter, setRepeatedHopFilter] = useState(false);
+  const [madeUpHopsFilter, setMadeUpHopsFilter] = useState(false);
+  const [madeUpHopsList, setMadeUpHopsList] = useState('');
+  const [madeUpHopsRun, setMadeUpHopsRun] = useState('3');
   const [geofenceLat, setGeofenceLat] = useState('');
   const [geofenceLon, setGeofenceLon] = useState('');
   const [geofenceRadius, setGeofenceRadius] = useState('');
@@ -261,6 +264,9 @@ export function SettingsRadioSection({
     setMalformedFilter(appSettings.malformed_filter ?? false);
     setOneByteFilter(appSettings.one_byte_filter ?? false);
     setRepeatedHopFilter(appSettings.repeated_hop_filter ?? false);
+    setMadeUpHopsFilter(appSettings.made_up_hops_filter ?? false);
+    setMadeUpHopsList((appSettings.made_up_hops_list ?? []).join(', '));
+    setMadeUpHopsRun(String(appSettings.made_up_hops_run ?? 3));
     setGeofenceLat(appSettings.geofence_lat == null ? '' : String(appSettings.geofence_lat));
     setGeofenceLon(appSettings.geofence_lon == null ? '' : String(appSettings.geofence_lon));
     setGeofenceRadius(String(appSettings.geofence_radius_km ?? 0));
@@ -518,6 +524,28 @@ export function SettingsRadioSection({
       }
       if (repeatedHopFilter !== (appSettings.repeated_hop_filter ?? false)) {
         update.repeated_hop_filter = repeatedHopFilter;
+      }
+      if (madeUpHopsFilter !== (appSettings.made_up_hops_filter ?? false)) {
+        update.made_up_hops_filter = madeUpHopsFilter;
+      }
+      const parsedMadeUp = madeUpHopsList
+        .split(/[\s,]+/)
+        .map((h) => h.trim().toUpperCase())
+        .filter((h) => h.length > 0);
+      if (JSON.stringify(parsedMadeUp) !== JSON.stringify(appSettings.made_up_hops_list ?? [])) {
+        if (parsedMadeUp.some((h) => !/^([0-9A-F]{4}|[0-9A-F]{6})$/.test(h))) {
+          setFloodError('Made-up hops must be 2- or 3-byte hashes, e.g. B464 or B464A1');
+          return;
+        }
+        update.made_up_hops_list = parsedMadeUp;
+      }
+      const newRun = Number(madeUpHopsRun);
+      if (madeUpHopsRun.trim() !== '' && newRun !== (appSettings.made_up_hops_run ?? 3)) {
+        if (!Number.isInteger(newRun) || newRun < 2 || newRun > 8) {
+          setFloodError('Made-up hops: the number of hops must be between 2 and 8');
+          return;
+        }
+        update.made_up_hops_run = newRun;
       }
 
       // Geofence: centre, radius (0 = off), channels and reply window.
@@ -1708,6 +1736,57 @@ export function SettingsRadioSection({
           always come through, as does anything arriving within the reply window after your own
           message on that channel. Dropped packets stay in the packet feed.
         </p>
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex items-start gap-3 rounded-md border border-border/60 p-3">
+          <Checkbox
+            id="made-up-hops-filter"
+            checked={madeUpHopsFilter}
+            onCheckedChange={(checked) => setMadeUpHopsFilter(checked === true)}
+            className="mt-0.5"
+          />
+          <div className="w-full space-y-2">
+            <Label htmlFor="made-up-hops-filter">Hide Messages with Made-up Hops</Label>
+            <p className="text-[0.8125rem] text-muted-foreground">
+              On the channels the geofence is on for: hide a message whose path starts with hops
+              that are all on this list, like the repeater firmware&apos;s{' '}
+              <code>filter forged</code>. A spam generator puts real repeaters&apos; hashes in front
+              of its path so its messages look relayed; one listed hop says nothing, a whole run of
+              them at the start does. Checked before the geofence. A 3-byte hop only matches a
+              3-byte entry. Copy your repeater&apos;s list from its Packet Filter details.
+            </p>
+            <div className="flex items-center gap-2">
+              <Label htmlFor="made-up-hops-run" className="text-xs text-muted-foreground">
+                First
+              </Label>
+              <Input
+                id="made-up-hops-run"
+                type="number"
+                min="2"
+                max="8"
+                step="1"
+                value={madeUpHopsRun}
+                onChange={(e) => setMadeUpHopsRun(e.target.value)}
+                className="w-20"
+              />
+              <span className="text-sm text-muted-foreground">hops must all be listed</span>
+            </div>
+            <textarea
+              id="made-up-hops-list"
+              aria-label="Made-up hops list"
+              value={madeUpHopsList}
+              onChange={(e) => setMadeUpHopsList(e.target.value)}
+              rows={3}
+              placeholder="011E, 01C8, 0490"
+              spellCheck={false}
+              className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+            />
+            <p className="text-xs text-muted-foreground">
+              {(appSettings.made_up_hops_list ?? []).length} hashes saved (at most 128)
+            </p>
+          </div>
+        </div>
       </div>
 
       <div className="space-y-2">

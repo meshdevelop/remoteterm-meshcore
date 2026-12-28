@@ -514,6 +514,39 @@ describe('SettingsModal', () => {
     });
   });
 
+  it('saves the made-up hops filter, list pasted as the repeater sends it', async () => {
+    const { onSaveAppSettings } = renderModal();
+    openRadioSection();
+
+    fireEvent.click(screen.getByLabelText('Hide Messages with Made-up Hops'));
+    fireEvent.change(screen.getByLabelText('Made-up hops list'), {
+      target: { value: 'b464,8364, FB74\n011e' },
+    });
+    fireEvent.change(screen.getByLabelText('First'), { target: { value: '4' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    await waitFor(() => {
+      expect(onSaveAppSettings).toHaveBeenCalledWith({
+        made_up_hops_filter: true,
+        made_up_hops_list: ['B464', '8364', 'FB74', '011E'],
+        made_up_hops_run: 4,
+      });
+    });
+  });
+
+  it('refuses a made-up hops list with a bad hash', async () => {
+    const { onSaveAppSettings } = renderModal();
+    openRadioSection();
+
+    fireEvent.change(screen.getByLabelText('Made-up hops list'), {
+      target: { value: 'B464, B4' },
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    expect(await screen.findByText(/must be 2- or 3-byte hashes/)).toBeInTheDocument();
+    expect(onSaveAppSettings).not.toHaveBeenCalled();
+  });
+
   it('saves the geofence settings', async () => {
     const { onSaveAppSettings } = renderModal();
     openRadioSection();

@@ -7,12 +7,14 @@ Each channel can override the global filter settings (``channels.filter_*``):
   0 = off, N = custom value
 - malformed, 1-byte path and repeated-hop filters: null = global default,
   or explicitly on / off
+- made-up hops: global (list, run, on/off), applied on the channels the
+  geofence is on for
 """
 
 from dataclasses import dataclass
 
 from app.models import AppSettings, Channel
-from app.path_utils import repeated_hop_hashes
+from app.path_utils import made_up_hops_start, repeated_hop_hashes
 from app.repository import AppSettingsRepository, ChannelRepository
 
 
@@ -24,6 +26,9 @@ class ChannelFilters:
     malformed: bool
     one_byte: bool
     repeated_hop: bool = False
+    made_up_hops: bool = False
+    made_up_list: tuple[str, ...] = ()
+    made_up_run: int = 3
 
 
 def resolve_channel_filters(settings: AppSettings, channel: Channel | None) -> ChannelFilters:
@@ -35,6 +40,8 @@ def resolve_channel_filters(settings: AppSettings, channel: Channel | None) -> C
             malformed=bool(settings.malformed_filter),
             one_byte=bool(settings.one_byte_filter),
             repeated_hop=bool(settings.repeated_hop_filter),
+            made_up_list=tuple(settings.made_up_hops_list),
+            made_up_run=settings.made_up_hops_run,
         )
     return ChannelFilters(
         geofence=channel.filter_geofence,
@@ -63,6 +70,11 @@ def resolve_channel_filters(settings: AppSettings, channel: Channel | None) -> C
             if channel.filter_repeated_hop is None
             else channel.filter_repeated_hop
         ),
+        made_up_hops=bool(
+            settings.made_up_hops_filter and channel.filter_geofence and settings.made_up_hops_list
+        ),
+        made_up_list=tuple(settings.made_up_hops_list),
+        made_up_run=settings.made_up_hops_run,
     )
 
 
@@ -103,7 +115,7 @@ def basic_filter_checks(
     path: str | None,
     path_len: int | None,
 ) -> list[BasicFilterCheck]:
-    """Evaluate the malformed, 1-byte path, repeated-hop and age filters.
+    """Evaluate the malformed, 1-byte path, repeated-hop, made-up hops and age filters.
 
     Every rule is evaluated whether its filter is on or not, so an explanation
     can also say what a switched-off filter would do. The sender timestamp is
@@ -119,6 +131,7 @@ def basic_filter_checks(
 
     one_byte = bool(path and path_len and path_len > 0 and len(path) == 2 * path_len)
     repeated = repeated_hop_hashes(path, path_len) if path and path_len else []
+    made_up = made_up_hops_start(path, path_len, filters.made_up_list, filters.made_up_run)
 
     limit = filters.age_minutes
     age_detail = ""
@@ -142,6 +155,14 @@ def basic_filter_checks(
             filters.repeated_hop,
             bool(repeated),
             f"hop {', '.join(repeated)} occurs more than once" if repeated else "",
+        ),
+        BasicFilterCheck(
+            "made_up_hops",
+            filters.made_up_hops,
+            bool(made_up),
+            f"first {len(made_up)} hops on the list: {', '.join(h.upper() for h in made_up)}"
+            if made_up
+            else "",
         ),
         BasicFilterCheck("age", limit > 0, age_hit, age_detail),
     ]

@@ -327,6 +327,7 @@ export interface ChannelFilteredCounts {
   malformed?: ChannelMessageCounts;
   one_byte?: ChannelMessageCounts;
   repeated_hop?: ChannelMessageCounts;
+  made_up_hops?: ChannelMessageCounts;
 }
 
 /** A single path that a message took to reach us */
@@ -400,6 +401,8 @@ export interface FilterExplainHop {
   /** first = repeated hash, counts once (inside only); later = ignored */
   repeated: 'first' | 'later' | null;
   vote: 'in' | 'out' | null;
+  /** On the made-up hops list */
+  made_up?: boolean;
 }
 
 export interface FilterExplainRoute {
@@ -529,6 +532,12 @@ export interface AppSettings {
   malformed_filter: boolean;
   one_byte_filter: boolean;
   repeated_hop_filter: boolean;
+  /** On geofenced channels: hide messages whose path starts with listed hops */
+  made_up_hops_filter?: boolean;
+  /** 2- or 3-byte repeater hashes, hex upper case */
+  made_up_hops_list?: string[];
+  /** How many hops from the start must all be listed (2–8) */
+  made_up_hops_run?: number;
   map_import_enabled: boolean;
   map_import_radius_km: number;
   map_import_last_at: number | null;
@@ -567,6 +576,9 @@ export interface AppSettingsUpdate {
   malformed_filter?: boolean;
   one_byte_filter?: boolean;
   repeated_hop_filter?: boolean;
+  made_up_hops_filter?: boolean;
+  made_up_hops_list?: string[];
+  made_up_hops_run?: number;
   map_import_enabled?: boolean;
   map_import_radius_km?: number;
   room_keepalive_minutes?: number;

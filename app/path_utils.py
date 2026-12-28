@@ -10,6 +10,7 @@ Mode 3 (hash_size=4) is reserved and rejected.
 """
 
 import hashlib
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -192,6 +193,50 @@ def repeated_hop_hashes(path_hex: str, hop_count: int | None) -> list[str]:
             repeated.append(hop)
         seen.add(hop)
     return repeated
+
+
+MADE_UP_HOPS_LIMIT = 128
+
+
+def normalize_made_up_hops(entries: Iterable[str]) -> list[str]:
+    """Clean a made-up hops list: 2- or 3-byte hashes, hex, upper case, no duplicates.
+
+    Each entry may itself hold several hashes separated by commas or whitespace,
+    so the repeater's `filter forged list` reply or a `filter forged add` argument
+    can be pasted as it is. Raises ValueError for a bad hash or more than 128.
+    """
+    cleaned: list[str] = []
+    for entry in entries:
+        for raw in re.split(r"[\s,]+", entry or ""):
+            if not raw:
+                continue
+            value = raw.upper()
+            if not re.fullmatch(r"[0-9A-F]{4}|[0-9A-F]{6}", value):
+                raise ValueError(f"Not a 2- or 3-byte hash: {raw!r}")
+            if value not in cleaned:
+                cleaned.append(value)
+    if len(cleaned) > MADE_UP_HOPS_LIMIT:
+        raise ValueError(f"At most {MADE_UP_HOPS_LIMIT} hashes, got {len(cleaned)}")
+    return cleaned
+
+
+def made_up_hops_start(
+    path_hex: str | None, hop_count: int | None, listed: Iterable[str], run: int
+) -> list[str]:
+    """The first ``run`` hops when they are all on the made-up hops list, else [].
+
+    Like the repeater firmware's `filter forged` (ForgedHops.h): only 2- and
+    3-byte paths, and a hash only matches list entries of its own width (a 3-byte
+    hop cut down to 2 bytes would hit real repeaters).
+    """
+    if not path_hex or run < 1:
+        return []
+    hops = path_hops(path_hex, hop_count)
+    if len(hops) < run or len(hops[0]) not in (4, 6):
+        return []
+    wanted = {h.lower() for h in listed}
+    start = hops[:run]
+    return start if all(hop in wanted for hop in start) else []
 
 
 def normalize_repeater_prefixes(prefixes: Iterable[str]) -> list[str]:
