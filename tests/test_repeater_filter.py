@@ -47,9 +47,50 @@ class TestCommandSets:
             assert not set(words) & set(rf.FORBIDDEN_WORDS), cmd
             assert not any(word.isdigit() for word in words), cmd  # no values
 
+    def test_geo_jump_is_only_read(self):
+        assert ("filter geo jump", "filter geo jump") in rf.FILTER_BASIC_COMMANDS
+        for cmd in ("filter geo jump on", "filter geo jump off", "filter geo jump 25"):
+            assert any(cmd.startswith(prefix) for prefix in rf.FORBIDDEN_PREFIXES), cmd
+
     def test_fields_are_the_commands(self):
         for cmd, field in [rf.FILTER_PROBE] + rf.FILTER_BASIC_COMMANDS + rf.FILTER_DETAIL_COMMANDS:
             assert cmd == field
+
+
+class TestGeoJump:
+    """`filter geo jump`, fork firmware from v1.19.0.11."""
+
+    @pytest.mark.parametrize(
+        ("reply", "expected"),
+        [
+            ("> Geo: jump 25km, dropped 3", {"enabled": True, "km": 25, "dropped": 3}),
+            ("Geo: jump 27.5km, dropped 0", {"enabled": True, "km": 27.5, "dropped": 0}),
+            ("Geo: jump off", {"enabled": False, "km": None, "dropped": None}),
+        ],
+    )
+    def test_replies(self, reply, expected):
+        state = rf.parse_geo_jump(reply)
+        assert state is not None and state.model_dump() == expected
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            None,
+            "Geo: jump not supported on this build",
+            "filter geo [on|off|<lat,lon km>|channel|list|url|update]",
+            "Filter: command error",
+        ],
+    )
+    def test_firmware_without_the_rule(self, reply):
+        assert rf.parse_geo_jump(reply) is None
+
+    def test_is_part_of_the_geofence_count(self):
+        result = rf.build_filter_response(
+            {**SHED, "filter geo jump": "> Geo: jump 25km, dropped 3"}
+        )
+        assert result.geo.dropped == 4
+        assert result.geo_jump.dropped == 3
+        assert rf.build_filter_response(SHED).geo_jump is None
 
 
 class TestParsing:
@@ -460,7 +501,7 @@ class TestEndpoints:
 
         sent = [cmd for call in fetch.await_args_list for cmd, _ in call.args[2]]
         assert sent == ["filter"] + [cmd for cmd, _ in rf.FILTER_BASIC_COMMANDS]
-        assert len(sent) == 7
+        assert len(sent) == 8
         assert result.supported is True
         assert result.geo.dropped == 4
         assert result.saved_airtime_ms == 52310

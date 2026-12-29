@@ -26,6 +26,7 @@ from app.models import (
     FilterAirGateState,
     FilterAirNeighbour,
     FilterForgedState,
+    FilterGeoJumpState,
     FilterGeoState,
     FilterHashStats,
     FilterLoopState,
@@ -43,6 +44,8 @@ FILTER_BASIC_COMMANDS: list[tuple[str, str]] = [
     ("filter stats air", "filter stats air"),
     ("filter stats hops", "filter stats hops"),
     ("filter geo", "filter geo"),
+    # Fork firmware from v1.19.0.11; its count is part of the geofence's.
+    ("filter geo jump", "filter geo jump"),
     # Not `filter loop`: DMC's reply to that has no count. `filter stats loop` has
     # on/off, the total and the types on every firmware.
     ("filter stats loop", "filter stats loop"),
@@ -80,6 +83,7 @@ FORBIDDEN_PREFIXES: tuple[str, ...] = (
     "filter geo off",
     "filter geo update",
     "filter geo url",
+    "filter geo jump ",  # with any value; the bare command reads
     "filter loop on",
     "filter loop off",
     "filter advert clear",
@@ -253,6 +257,18 @@ def parse_geo(status_reply: str | None, stats_reply: str | None) -> FilterGeoSta
     return geo if matched else None
 
 
+def parse_geo_jump(reply: str | None) -> FilterGeoJumpState | None:
+    """`Geo: jump 25km, dropped 3`; `Geo: jump off` (fork firmware from v1.19.0.11)."""
+    text = _clean(reply)
+    if text is None:
+        return None
+    if re.match(r"^Geo: jump off\s*$", text):
+        return FilterGeoJumpState(enabled=False)
+    if m := re.match(r"^Geo: jump (\d+(?:\.\d+)?)km, dropped (\d+)", text):
+        return FilterGeoJumpState(enabled=True, km=float(m[1]), dropped=int(m[2]))
+    return None
+
+
 def parse_loop(reply: str | None) -> FilterLoopState | None:
     """`filter stats loop`, in DMC's format (since 18 Dec 2026) or the older fork's.
 
@@ -406,6 +422,7 @@ def build_filter_response(raw: dict[str, str | None]) -> RepeaterFilterResponse:
         hop_drops=parse_hop_drops(raw.get("filter stats hops")),
         fork_available=fork_available,
         geo=None if fork_available is False else parse_geo(raw.get("filter geo"), None),
+        geo_jump=parse_geo_jump(raw.get("filter geo jump")),
         loop=parse_loop(raw.get("filter stats loop")),
         forged=parse_forged(raw.get("filter stats forged")),
         air_gate=parse_air_gate(raw.get("filter stats air gate")),

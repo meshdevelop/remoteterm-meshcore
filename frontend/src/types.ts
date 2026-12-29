@@ -831,6 +831,13 @@ export interface FilterGeoState {
   dropped: number | null;
 }
 
+/** Impossible jump: part of the geofence's drops */
+export interface FilterGeoJumpState {
+  enabled: boolean;
+  km: number | null;
+  dropped: number | null;
+}
+
 export interface FilterLoopState {
   enabled: boolean | null;
   dropped: number | null;
@@ -884,6 +891,8 @@ export interface RepeaterFilterResponse {
   /** Geofence commands exist (fork firmware); null when unknown */
   fork_available: boolean | null;
   geo: FilterGeoState | null;
+  /** null on firmware without the rule */
+  geo_jump?: FilterGeoJumpState | null;
   loop: FilterLoopState | null;
   /** null on firmware without the rule */
   forged?: FilterForgedState | null;

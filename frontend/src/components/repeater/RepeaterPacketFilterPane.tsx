@@ -338,6 +338,7 @@ export function PacketFilterPane({
 }) {
   const dryRun = data?.dry_run === true;
   const geo = data?.geo ?? null;
+  const geoJump = data?.geo_jump ?? null;
   const loop = data?.loop ?? null;
   const forged = data?.forged ?? null;
   const airGate = data?.air_gate ?? null;
@@ -503,6 +504,14 @@ export function PacketFilterPane({
                       )}
                       {geo.channels && (
                         <span>· {geo.channels === '*' ? 'all channels' : geo.channels}</span>
+                      )}
+                      {geoJump && (
+                        <span title="Part of the geofence drops: the path began with hops from another area, followed by a jump no radio link makes">
+                          ·{' '}
+                          {geoJump.enabled
+                            ? `made-up start: ${(geoJump.dropped ?? 0).toLocaleString()} (jump over ${geoJump.km} km)`
+                            : 'jump check off'}
+                        </span>
                       )}
                     </span>
                   }

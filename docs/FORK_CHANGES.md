@@ -330,8 +330,8 @@ the fork's firmware and the loop check (with its drops per packet type) wherever
 
 - Fetched over the mesh like the other panes, with a fixed set of read-only `filter` commands (admin login).
   `filter` goes first; on other firmware the pane stops there and says so, so other repeaters cost one request.
-- Load All fetches the basic set (7 commands: `filter`, `filter stats air`, `filter stats hops`, `filter geo`,
-  `filter stats loop`, `filter stats forged`, `filter stats air gate`); the "Packet Filter details" sub-section (own
+- Load All fetches the basic set (8 commands: `filter`, `filter stats air`, `filter stats hops`, `filter geo`,
+  `filter geo jump`, `filter stats loop`, `filter stats forged`, `filter stats air gate`); the "Packet Filter details" sub-section (own
   refresh icon, like Advert Intervals) fetches limits, per-rule breakdowns, the geofence statistics and the airtime
   per neighbour on demand. With a LAN session (section 17) all of these go over Wi-Fi.
 - **Loop check, two reply formats.** The loop check was this fork's until DMC built its own (18 Dec 2026); the fork
@@ -348,6 +348,9 @@ the fork's firmware and the loop check (with its drops per packet type) wherever
   over a LAN session, where the pages cost no airtime; over LoRa a "Load list" button reads it on request
   (`POST /contacts/{key}/repeater/filter-forged-list`, which uses the LAN too when connected). Nothing in the pane
   changes these rules.
+- **Impossible jump** (fork firmware from v1.19.0.11). The Geofence row adds `made-up start: 12 (jump over 25 km)` from
+  `filter geo jump`, or `jump check off`. These drops are part of the geofence's count, so they have no row of their
+  own. Nothing is shown on firmware without the rule.
 - **Rows in the firmware's order.** The rules are listed in the order `Filter::allowPacketForward()` applies them, so
   a packet stops at the first row that drops it: 1-byte path, Loop, Made-up hops, Airtime gate, Hop limit, Rate
   limit, Channel, Geofence, Malformed. Two rows are approximate, explained in their tooltip: channel messages and
