@@ -17,7 +17,7 @@ from app.repository import AppSettingsRepository, ChannelRepository, MessageRepo
 from app.services.channel_filters import basic_filter_checks, resolve_channel_filters
 from app.services.geofence import (
     _current_radio_name,
-    classify_path_origin,
+    classify_with_jump,
     distance_km,
     geofence_active,
     located_repeaters_for_hops,
@@ -70,6 +70,12 @@ class ExplainRoute(BaseModel):
         description="Dropped although the majority voted outside: the route starts "
         "inside and each next voting hop is further from the centre",
     )
+    jump_hop: int | None = Field(
+        default=None,
+        description="Judged from this hop (1-based): the step to it is longer than a radio "
+        "link can be, so the hops before it are made up",
+    )
+    jump_km: float | None = Field(default=None, description="Length of that step")
     verdict: Literal["drop", "keep", "unplaced", "not_judged"]
     note: str = ""
 
@@ -267,12 +273,13 @@ async def _explain_route(
             **base, hops=explained, verdict="not_judged", note="Geofence not configured"
         )
 
-    origin = classify_path_origin(
+    origin = classify_with_jump(
         hops,
         located,
         settings.geofence_lat,
         settings.geofence_lon,
         settings.geofence_radius_km,
+        settings.geofence_jump_km,
     )
     if origin is None:
         return ExplainRoute(
@@ -286,6 +293,8 @@ async def _explain_route(
         inside_votes=origin.inside_votes,
         votes=len(origin.votes),
         heading_out=origin.heading_out,
+        jump_hop=None if origin.jump_hop_index is None else origin.jump_hop_index + 1,
+        jump_km=None if origin.jump_km is None else round(origin.jump_km, 1),
         verdict="drop" if origin.inside else "keep",
     )
 
@@ -320,6 +329,8 @@ def _summary(
         votes = f"{route.inside_votes} of {route.votes} inside"
         if route.heading_out:
             votes += ", but heading out from inside"
+        if route.jump_hop is not None:
+            votes += f", behind a jump of {route.jump_km:.0f} km to hop {route.jump_hop}"
         if exemptions.mentioned:
             return f"Geofence: {votes}, but kept because it mentions this radio."
         if exemptions.within_reply_window:

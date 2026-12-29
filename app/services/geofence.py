@@ -32,17 +32,21 @@ window after one of our own messages on that channel, so replies to us from
 inside the circle are not lost.
 
 A sender can prepend made-up hops to a path, but cannot remove the real
-repeaters that forward the packet afterwards. A path that starts with hops
-from a known list is caught before this filter by the made-up hops filter
-(``made_up_hops_start`` in ``path_utils.py``); listed hashes are not used as
-locations here.
+repeaters that forward the packet afterwards. Made-up hops from another area
+give themselves away by the step to where the packet really entered: no radio
+link is that long. With ``geofence_jump_km`` set, a path that would be kept is
+judged again from the hop behind each such step (``classify_with_jump``, the
+same rule as the repeater firmware's `filter geo jump`). A path that starts
+with hops from a known list is caught before this filter by the made-up hops
+filter (``made_up_hops_start`` in ``path_utils.py``); listed hashes are not
+used as locations here.
 """
 
 import logging
 import math
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.models import AppSettings, Contact
 from app.path_utils import path_hops
@@ -94,6 +98,9 @@ class PathOrigin:
     votes: tuple[PlacedHop, ...]
     # The majority voted outside, but the route starts inside and heads straight out.
     heading_out: bool = False
+    # Judged from the hop behind an impossible jump: its 0-based index, and the step in km.
+    jump_hop_index: int | None = None
+    jump_km: float | None = None
 
     @property
     def inside_votes(self) -> int:
@@ -105,7 +112,11 @@ class PathOrigin:
             f"({', '.join(v.repeater_names)})"
             for v in self.votes
         )
-        return f"{text}; heading out from inside" if self.heading_out else text
+        if self.heading_out:
+            text += "; heading out from inside"
+        if self.jump_hop_index is not None:
+            text += f"; behind a jump of {self.jump_km:.0f} km to hop {self.jump_hop_index + 1}"
+        return text
 
 
 def heads_out_of_circle(votes: Sequence[PlacedHop], vote_hops: int = ORIGIN_VOTE_HOPS) -> bool:
@@ -264,6 +275,57 @@ def classify_path_origin(
     return PathOrigin(inside=False, votes=tuple(votes))
 
 
+# At least this many hops come before a jump, so that one repeater with a wrong
+# location doesn't cause a drop.
+JUMP_MIN_HOPS = 2
+
+
+def classify_with_jump(
+    hops: Sequence[str],
+    located_by_hop: dict[str, list[Contact]],
+    center_lat: float,
+    center_lon: float,
+    radius_km: float,
+    jump_km: float,
+) -> PathOrigin | None:
+    """``classify_path_origin``, and for a path it would keep: again behind an impossible jump.
+
+    A jump is a step between two consecutive located hops of more than ``jump_km``
+    per hop. The step is taken between their nearest candidates, so a doubtful one
+    counts as short. Every jump is tried: a real long link further on must not hide
+    the made-up start. It only ever turns a "keep" into a drop. ``jump_km`` 0 = off;
+    1-byte paths are left alone, their hashes match too many repeaters.
+    """
+    whole = classify_path_origin(hops, located_by_hop, center_lat, center_lon, radius_km)
+    if jump_km <= 0 or not hops or len(hops[0]) < 4 or (whole is not None and whole.inside):
+        return whole
+    prev: list[Contact] | None = None
+    prev_index = -1
+    for index, hop in enumerate(hops):
+        here = [
+            c
+            for c in located_by_hop.get(hop.lower(), [])
+            if c.lat is not None and c.lon is not None
+        ]
+        if not here:
+            continue
+        if prev is not None and index >= JUMP_MIN_HOPS:
+            step_km = min(
+                distance_km(a.lat, a.lon, b.lat, b.lon)  # type: ignore[arg-type]
+                for a in prev
+                for b in here
+            )
+            if step_km > jump_km * (index - prev_index):
+                rest = classify_path_origin(
+                    hops[index:], located_by_hop, center_lat, center_lon, radius_km
+                )
+                if rest is not None and rest.inside:
+                    votes = tuple(replace(v, hop_index=v.hop_index + index) for v in rest.votes)
+                    return replace(rest, votes=votes, jump_hop_index=index, jump_km=step_km)
+        prev, prev_index = here, index
+    return whole
+
+
 async def located_repeaters_for_hops(
     hops: Sequence[str], *, use_map: bool
 ) -> dict[str, list[Contact]]:
@@ -335,12 +397,13 @@ async def check_channel_geofence(
     # 3-byte paths only.
     use_map = settings.map_import_enabled and len(hops[0]) >= 4
     located = await located_repeaters_for_hops(hops, use_map=use_map)
-    origin = classify_path_origin(
+    origin = classify_with_jump(
         hops,
         located,
         settings.geofence_lat,  # type: ignore[arg-type]
         settings.geofence_lon,  # type: ignore[arg-type]
         settings.geofence_radius_km,
+        settings.geofence_jump_km,
     )
     if origin is None or not origin.inside:
         return None

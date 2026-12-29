@@ -143,6 +143,22 @@ describe('PathModal filter explanation', () => {
     ).toBeInTheDocument();
   });
 
+  it('names a drop behind an impossible jump', async () => {
+    const route = explanation.routes[0];
+    mockGetFilterExplanation.mockResolvedValue({
+      ...explanation,
+      routes: [
+        { ...route, inside_votes: 3, votes: 3, jump_hop: 4, jump_km: 106.4, verdict: 'drop' },
+      ],
+    });
+    render(<PathModal {...baseProps} isIncomingChan />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Why was this kept?' }));
+    expect(
+      await screen.findByText(/3 of 3 inside, behind a jump of 106 km to hop 4 → drop/)
+    ).toBeInTheDocument();
+  });
+
   it('copies the message id', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });

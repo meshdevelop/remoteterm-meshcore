@@ -1295,6 +1295,9 @@ MAX_SEND_GAP_SECONDS = 30.0
 MAX_REPLAY_FILTER_HOURS = 168
 MAX_GEOFENCE_RADIUS_KM = 1000
 MAX_GEOFENCE_REPLY_WINDOW_MINUTES = 1440
+# Same limits as the repeater firmware's `filter geo jump`; 0 = off
+MIN_GEOFENCE_JUMP_KM = 10
+MAX_GEOFENCE_JUMP_KM = 300
 MAX_MAP_IMPORT_RADIUS_KM = 2000
 # Same limits as the repeater firmware's `filter forged` (ForgedHops.h)
 MADE_UP_HOPS_RUN_MIN = 2
@@ -1454,6 +1457,14 @@ class AppSettings(BaseModel):
             "A geofenced message still comes through if it arrives within this many "
             "minutes after one of our own messages on that channel. Messages that "
             "@[mention] this radio always come through. 0 = no reply window"
+        ),
+    )
+    geofence_jump_km: float = Field(
+        default=0,
+        description=(
+            "When two consecutive located hops lie further apart than this many km per hop, "
+            "the hops before them are taken as made up and the geofence also judges the path "
+            "from there (the repeater firmware's `filter geo jump`). 0 = off"
         ),
     )
     message_age_limit_minutes: int = Field(

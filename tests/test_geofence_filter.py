@@ -16,7 +16,7 @@ from app.repository import (
     MessageRepository,
     RawPacketRepository,
 )
-from app.services.geofence import classify_path_origin, distance_km
+from app.services.geofence import classify_path_origin, classify_with_jump, distance_km
 
 CHANNEL_KEY = "8B3387E9C5CDEA6AC9E5EDBAA115CD72"
 OTHER_CHANNEL_KEY = "0123456789ABCDEF0123456789ABCDEF"
@@ -375,6 +375,7 @@ class TestGeofenceSettings:
         assert settings.geofence_radius_km == 0
         assert settings.geofence_lat is None
         assert settings.geofence_reply_window_minutes == 10
+        assert settings.geofence_jump_km == 0
 
     @pytest.mark.asyncio
     async def test_router_update_and_validation(self, test_db):
@@ -388,8 +389,10 @@ class TestGeofenceSettings:
                 geofence_lon=4.9,
                 geofence_radius_km=20,
                 geofence_reply_window_minutes=15,
+                geofence_jump_km=27.5,
             )
         )
+        assert result.geofence_jump_km == 27.5
         assert result.geofence_lat == 52.37
         assert result.geofence_radius_km == 20
         assert result.geofence_reply_window_minutes == 15
@@ -400,9 +403,20 @@ class TestGeofenceSettings:
             {"geofence_radius_km": -1},
             {"geofence_radius_km": 1001},
             {"geofence_reply_window_minutes": 1441},
+            {"geofence_jump_km": -1},
+            {"geofence_jump_km": 9.9},
+            {"geofence_jump_km": 301},
         ):
             with pytest.raises(ValidationError):
                 AppSettingsUpdate(**bad)
+
+    @pytest.mark.asyncio
+    async def test_jump_can_be_switched_off_again(self, test_db):
+        from app.routers.settings import AppSettingsUpdate, update_settings
+
+        for km in (10, 300, 0):
+            result = await update_settings(AppSettingsUpdate(geofence_jump_km=km))
+            assert result.geofence_jump_km == km
 
 
 class TestFilteredCounts:
@@ -830,3 +844,172 @@ class TestHeadingOutOfCircle:
         assert (
             summary == "Would now be hidden: geofence, 1 of 3 inside, but heading out from inside."
         )
+
+
+class TestImpossibleJump:
+    """Made-up hops from another area, then a step no radio link makes to where the
+    packet really entered (the repeater's `filter geo jump`)."""
+
+    CENTER = (52.37, 4.90)
+    RADIUS = 15
+    # The spam of 29 Dec: 9A71 2BE4 75AF (made up, over 100 km away), then the real path.
+    SPAM = ["9a71", "2be4", "75af", "c337", "d2af", "64d4", "3336"]
+    FAR = [(53.32, 5.56), (53.26, 5.54), (53.24, 5.52)]
+
+    @staticmethod
+    def _located(name: str, *locs: tuple[float, float]):
+        from app.models import Contact
+
+        return [
+            Contact(public_key=f"{name}{i}".ljust(64, "0"), name=name, type=2, lat=lat, lon=lon)
+            for i, (lat, lon) in enumerate(locs)
+        ]
+
+    def _table(self):
+        return {
+            "9a71": self._located("Far1", self.FAR[0]),
+            "2be4": self._located("Far2", self.FAR[1]),
+            "75af": self._located("Far3", self.FAR[2]),
+            "c337": self._located("AMS1", (52.36, 4.82)),
+            "d2af": self._located("AMS2", (52.37, 4.80)),
+            "64d4": self._located("AMS3", (52.3667, 4.8329)),
+            "3336": self._located("Almere", (52.376, 5.219)),
+        }
+
+    def _classify(self, hops, table, jump_km=25):
+        return classify_with_jump(hops, table, *self.CENTER, self.RADIUS, jump_km)
+
+    def test_spam_of_29_dec_is_dropped(self):
+        origin = self._classify(self.SPAM, self._table())
+        assert origin is not None and origin.inside
+        assert origin.jump_hop_index == 3
+        assert 95 < origin.jump_km < 115
+        # Counted from the start of the whole path, so the explanation marks the right hops.
+        assert [(v.hop_index, v.hop) for v in origin.votes] == [
+            (3, "c337"),
+            (4, "d2af"),
+            (5, "64d4"),
+        ]
+        assert f"behind a jump of {origin.jump_km:.0f} km to hop 4" in origin.describe()
+
+    def test_off_judges_the_whole_path_only(self):
+        table = self._table()
+        assert self._classify(self.SPAM, table, 0) == classify_path_origin(
+            self.SPAM, table, *self.CENTER, self.RADIUS
+        )
+        assert not self._classify(self.SPAM, table, 0).inside
+
+    def test_later_long_link_does_not_hide_the_jump(self):
+        """A real long link behind the made-up part, ending outside: every jump is tried."""
+        table = self._table()
+        table["bbbb"] = self._located("GRN", GRONINGEN)
+        origin = self._classify(self.SPAM + ["bbbb"], table)
+        assert origin is not None and origin.inside and origin.jump_hop_index == 3
+
+    def test_jump_that_ends_outside_is_kept(self):
+        table = self._table()
+        table["aaaa"] = self._located("GRN", GRONINGEN)
+        origin = self._classify(["9a71", "2be4", "75af", "aaaa"], table)
+        assert origin is not None and not origin.inside and origin.jump_hop_index is None
+
+    def test_jump_behind_the_first_hop_is_kept(self):
+        """One repeater with a wrong location on the map must not cause a drop."""
+        origin = self._classify(["9a71", "c337"], self._table())
+        assert origin is not None and not origin.inside and origin.jump_hop_index is None
+
+    def test_nearest_candidates_count(self):
+        """75AF also matches a repeater near Amsterdam: not certainly a jump."""
+        table = self._table()
+        table["75af"] = self._located("Two", self.FAR[2], (52.40, 5.12))
+        table["2be4"] = self._located("Two", self.FAR[1], (52.40, 5.25))
+        table["9a71"] = self._located("Near", (52.40, 5.45))
+        origin = self._classify(self.SPAM, table)
+        assert origin is None or origin.jump_hop_index is None
+
+    def test_unknown_hop_in_between_doubles_the_distance(self):
+        table = self._table()
+        hops = ["9a71", "2be4", "75af", "ffff", "c337", "d2af", "64d4"]
+        assert self._classify(hops, table, 25).jump_hop_index == 4
+        assert not self._classify(hops, table, 60).inside
+
+    def test_already_inside_reports_no_jump(self):
+        """A real long link later in the path neither rescues nor relabels a drop."""
+        table = self._table()
+        table["bbbb"] = self._located("GRN", GRONINGEN)
+        origin = self._classify(["c337", "d2af", "64d4", "bbbb"], table)
+        assert origin is not None and origin.inside and origin.jump_hop_index is None
+
+    def test_three_byte_first_hop_far_away_no_longer_decides(self):
+        table = {f"{hop}01": found for hop, found in self._table().items()}
+        hops = [f"{hop}01" for hop in self.SPAM]
+        assert not self._classify(hops, table, 0).inside
+        origin = self._classify(hops, table)
+        assert origin.inside and origin.jump_hop_index == 3
+
+    def test_one_byte_path_is_left_alone(self):
+        table = {hop[:2]: found for hop, found in self._table().items()}
+        origin = self._classify([hop[:2] for hop in self.SPAM], table)
+        assert origin is not None and not origin.inside
+
+    async def _store_route(self, jump_km: float) -> None:
+        await AppSettingsRepository.update(
+            geofence_lat=self.CENTER[0],
+            geofence_lon=self.CENTER[1],
+            geofence_radius_km=self.RADIUS,
+            geofence_reply_window_minutes=0,
+            geofence_jump_km=jump_km,
+        )
+        await _geofence_channel(CHANNEL_KEY, "Public")
+        for hop, found in self._table().items():
+            await _repeater(hop + "a5" * 30, found[0].name, (found[0].lat, found[0].lon))
+
+    @pytest.mark.asyncio
+    async def test_ingest_drops_but_lets_mentions_through(self, test_db, captured_broadcasts):
+        _, mock_broadcast = captured_broadcasts
+        path, n = "".join(self.SPAM), len(self.SPAM)
+        await self._store_route(25)
+        with patch("app.services.geofence._current_radio_name", return_value="TenBoer"):
+            msg_id, _ = await _ingest(mock_broadcast, path=path, path_len=n)
+            assert msg_id is None
+            msg_id, _ = await _ingest(
+                mock_broadcast, path=path, path_len=n, text="hello @[TenBoer]"
+            )
+            assert msg_id is not None
+
+    @pytest.mark.asyncio
+    async def test_ingest_keeps_while_off(self, test_db, captured_broadcasts):
+        _, mock_broadcast = captured_broadcasts
+        await self._store_route(0)
+        with patch("app.services.geofence._current_radio_name", return_value="TenBoer"):
+            msg_id, _ = await _ingest(
+                mock_broadcast, path="".join(self.SPAM), path_len=len(self.SPAM)
+            )
+        assert msg_id is not None
+
+    @pytest.mark.asyncio
+    async def test_explanation_gives_the_same_verdict(self, test_db):
+        from app.services.filter_explain import explain_channel_message
+
+        await self._store_route(25)
+        msg_id = await MessageRepository.create(
+            msg_type="CHAN",
+            text="Bassie1: hoi",
+            received_at=T0,
+            conversation_key=CHANNEL_KEY,
+            sender_timestamp=T0,
+            path="".join(self.SPAM),
+            path_len=len(self.SPAM),
+            sender_name="Bassie1",
+        )
+        e = await explain_channel_message(msg_id)
+        route = e.routes[0]
+        assert route.verdict == "drop" and route.jump_hop == 4
+        assert [h.vote for h in route.hops] == [None, None, None, "in", "in", "in", None]
+        assert e.summary == (
+            "Would now be hidden: geofence, 3 of 3 inside, "
+            f"behind a jump of {route.jump_km:.0f} km to hop 4."
+        )
+
+        await AppSettingsRepository.update(geofence_jump_km=0)
+        e = await explain_channel_message(msg_id)
+        assert e.routes[0].verdict == "keep" and e.routes[0].jump_hop is None

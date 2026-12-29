@@ -106,7 +106,10 @@ async def explain(message_id: int) -> None:
         if r.verdict in ("drop", "keep"):
             word = "DROP" if r.verdict == "drop" else "keep"
             heading = ", heading out from inside" if r.heading_out else ""
-            print(f"    geofence: {r.inside_votes} of {r.votes} inside{heading} -> {word}")
+            jump = (
+                f", behind a jump of {r.jump_km:.0f} km to hop {r.jump_hop}" if r.jump_hop else ""
+            )
+            print(f"    geofence: {r.inside_votes} of {r.votes} inside{heading}{jump} -> {word}")
         else:
             print(f"    geofence: {r.note or r.verdict}")
 
