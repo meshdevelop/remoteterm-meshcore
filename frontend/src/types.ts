@@ -415,6 +415,9 @@ export interface FilterExplainRoute {
   votes: number;
   /** Dropped although the majority voted outside: starts inside, heads straight out */
   heading_out?: boolean;
+  /** Judged from this hop (1-based), behind a step no radio link makes */
+  jump_hop?: number | null;
+  jump_km?: number | null;
   verdict: 'drop' | 'keep' | 'unplaced' | 'not_judged';
   note: string;
 }
@@ -528,6 +531,8 @@ export interface AppSettings {
   geofence_radius_km: number;
   geofence_channels: string[];
   geofence_reply_window_minutes: number;
+  /** Judge the path again behind a step longer than this per hop; 0 = off */
+  geofence_jump_km?: number;
   message_age_limit_minutes: number;
   malformed_filter: boolean;
   one_byte_filter: boolean;
@@ -572,6 +577,7 @@ export interface AppSettingsUpdate {
   geofence_radius_km?: number;
   geofence_channels?: string[];
   geofence_reply_window_minutes?: number;
+  geofence_jump_km?: number;
   message_age_limit_minutes?: number;
   malformed_filter?: boolean;
   one_byte_filter?: boolean;
@@ -825,6 +831,13 @@ export interface FilterGeoState {
   dropped: number | null;
 }
 
+/** Impossible jump: part of the geofence's drops */
+export interface FilterGeoJumpState {
+  enabled: boolean;
+  km: number | null;
+  dropped: number | null;
+}
+
 export interface FilterLoopState {
   enabled: boolean | null;
   dropped: number | null;
@@ -878,6 +891,8 @@ export interface RepeaterFilterResponse {
   /** Geofence commands exist (fork firmware); null when unknown */
   fork_available: boolean | null;
   geo: FilterGeoState | null;
+  /** null on firmware without the rule */
+  geo_jump?: FilterGeoJumpState | null;
   loop: FilterLoopState | null;
   /** null on firmware without the rule */
   forged?: FilterForgedState | null;

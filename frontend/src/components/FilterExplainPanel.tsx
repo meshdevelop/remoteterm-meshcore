@@ -140,7 +140,11 @@ function FilterRow({
 function verdictText(route: FilterExplainRoute): string {
   if (route.verdict === 'drop' || route.verdict === 'keep') {
     const heading = route.heading_out ? ', heading out from inside' : '';
-    return `${route.inside_votes} of ${route.votes} inside${heading} → ${route.verdict}`;
+    const jump =
+      route.jump_hop != null && route.jump_km != null
+        ? `, behind a jump of ${Math.round(route.jump_km)} km to hop ${route.jump_hop}`
+        : '';
+    return `${route.inside_votes} of ${route.votes} inside${heading}${jump} → ${route.verdict}`;
   }
   return route.note || 'no hop could be placed';
 }

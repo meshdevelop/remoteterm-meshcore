@@ -872,6 +872,16 @@ class FilterGeoState(BaseModel):
     dropped: int | None = Field(default=None, description="Dropped, or would drop under dry run")
 
 
+class FilterGeoJumpState(BaseModel):
+    """Impossible jump from `filter geo jump` (fork firmware from v1.19.0.11)."""
+
+    enabled: bool
+    km: float | None = Field(default=None, description="Longest step per hop; None when off")
+    dropped: int | None = Field(
+        default=None, description="Part of the geofence's drops, not on top of them; None when off"
+    )
+
+
 class FilterLoopState(BaseModel):
     """Loop check from `filter stats loop` (DMC since 18 Dec 2026; earlier fork firmware)."""
 
@@ -939,6 +949,9 @@ class RepeaterFilterResponse(BaseModel):
         description="Geofence commands exist (fork firmware); None when unknown",
     )
     geo: FilterGeoState | None = Field(default=None, description="From `filter geo`")
+    geo_jump: FilterGeoJumpState | None = Field(
+        default=None, description="None on firmware without the rule"
+    )
     loop: FilterLoopState | None = Field(
         default=None, description="From `filter stats loop`; None without a loop check"
     )
@@ -1295,6 +1308,9 @@ MAX_SEND_GAP_SECONDS = 30.0
 MAX_REPLAY_FILTER_HOURS = 168
 MAX_GEOFENCE_RADIUS_KM = 1000
 MAX_GEOFENCE_REPLY_WINDOW_MINUTES = 1440
+# Same limits as the repeater firmware's `filter geo jump`; 0 = off
+MIN_GEOFENCE_JUMP_KM = 10
+MAX_GEOFENCE_JUMP_KM = 300
 MAX_MAP_IMPORT_RADIUS_KM = 2000
 # Same limits as the repeater firmware's `filter forged` (ForgedHops.h)
 MADE_UP_HOPS_RUN_MIN = 2
@@ -1454,6 +1470,14 @@ class AppSettings(BaseModel):
             "A geofenced message still comes through if it arrives within this many "
             "minutes after one of our own messages on that channel. Messages that "
             "@[mention] this radio always come through. 0 = no reply window"
+        ),
+    )
+    geofence_jump_km: float = Field(
+        default=0,
+        description=(
+            "When two consecutive located hops lie further apart than this many km per hop, "
+            "the hops before them are taken as made up and the geofence also judges the path "
+            "from there (the repeater firmware's `filter geo jump`). 0 = off"
         ),
     )
     message_age_limit_minutes: int = Field(

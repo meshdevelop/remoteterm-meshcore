@@ -223,6 +223,7 @@ export function SettingsRadioSection({
   const [geofenceLon, setGeofenceLon] = useState('');
   const [geofenceRadius, setGeofenceRadius] = useState('');
   const [geofenceReplyWindow, setGeofenceReplyWindow] = useState('');
+  const [geofenceJump, setGeofenceJump] = useState('');
   const [mapImportEnabled, setMapImportEnabled] = useState(false);
   const [mapImportRadius, setMapImportRadius] = useState('');
   const [mapImporting, setMapImporting] = useState(false);
@@ -271,6 +272,7 @@ export function SettingsRadioSection({
     setGeofenceLon(appSettings.geofence_lon == null ? '' : String(appSettings.geofence_lon));
     setGeofenceRadius(String(appSettings.geofence_radius_km ?? 0));
     setGeofenceReplyWindow(String(appSettings.geofence_reply_window_minutes ?? 10));
+    setGeofenceJump(String(appSettings.geofence_jump_km ?? 0));
     setMapImportEnabled(appSettings.map_import_enabled ?? false);
     setMapImportRadius(String(appSettings.map_import_radius_km ?? 300));
     setResendIgnoreRepeaters((appSettings.auto_resend_ignore_repeaters ?? []).join(', '));
@@ -548,7 +550,7 @@ export function SettingsRadioSection({
         update.made_up_hops_run = newRun;
       }
 
-      // Geofence: centre, radius (0 = off), channels and reply window.
+      // Geofence: centre, radius (0 = off), reply window and impossible jump.
       const newRadius = Number(geofenceRadius);
       if (geofenceRadius.trim() !== '' && newRadius !== (appSettings.geofence_radius_km ?? 0)) {
         if (isNaN(newRadius) || newRadius < 0 || newRadius > 1000) {
@@ -588,6 +590,14 @@ export function SettingsRadioSection({
           return;
         }
         update.geofence_reply_window_minutes = newReplyWindow;
+      }
+      const newJump = Number(geofenceJump);
+      if (geofenceJump.trim() !== '' && newJump !== (appSettings.geofence_jump_km ?? 0)) {
+        if (isNaN(newJump) || (newJump !== 0 && (newJump < 10 || newJump > 300))) {
+          setFloodError('Impossible jump must be 0 (off) or between 10 and 300 km');
+          return;
+        }
+        update.geofence_jump_km = newJump;
       }
       if (mapImportEnabled !== (appSettings.map_import_enabled ?? false)) {
         update.map_import_enabled = mapImportEnabled;
@@ -1724,6 +1734,22 @@ export function SettingsRadioSection({
           />
           <span className="text-sm text-muted-foreground">minutes (0 = off)</span>
         </div>
+        <div className="flex items-center gap-2">
+          <Label htmlFor="geofence-jump" className="text-xs text-muted-foreground">
+            Impossible jump
+          </Label>
+          <Input
+            id="geofence-jump"
+            type="number"
+            min="0"
+            max="300"
+            step="any"
+            value={geofenceJump}
+            onChange={(e) => setGeofenceJump(e.target.value)}
+            className="w-28"
+          />
+          <span className="text-sm text-muted-foreground">km (0 = off)</span>
+        </div>
         <p className="text-[0.8125rem] text-muted-foreground">
           Applies to the channels where you switch it on, with the filter button in the channel
           header. There it drops an incoming message when most of the first three repeaters in its
@@ -1735,6 +1761,13 @@ export function SettingsRadioSection({
           even when most of those three are already outside the circle. Messages that @-mention you
           always come through, as does anything arriving within the reply window after your own
           message on that channel. Dropped packets stay in the packet feed.
+        </p>
+        <p className="text-[0.8125rem] text-muted-foreground">
+          Impossible jump: spam can start its path with made-up repeaters from another area. When
+          two repeaters in a path lie further apart than this distance per hop, the path is judged
+          again from the hop behind the jump. 25 km is a good start; a shorter distance also hides
+          ordinary messages that came in over a long link. It needs the locations of the made-up
+          repeaters, so keep the map import below on. Only for paths with 2- or 3-byte hashes.
         </p>
       </div>
 

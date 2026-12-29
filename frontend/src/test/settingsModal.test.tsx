@@ -555,6 +555,7 @@ describe('SettingsModal', () => {
     fireEvent.change(screen.getByLabelText('Centre longitude'), { target: { value: '4.9' } });
     fireEvent.change(screen.getByLabelText('Radius (km, 0 = off)'), { target: { value: '20' } });
     fireEvent.change(screen.getByLabelText('Reply window'), { target: { value: '15' } });
+    fireEvent.change(screen.getByLabelText('Impossible jump'), { target: { value: '25' } });
     fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
 
     await waitFor(() => {
@@ -563,8 +564,22 @@ describe('SettingsModal', () => {
         geofence_lat: 52.37,
         geofence_lon: 4.9,
         geofence_reply_window_minutes: 15,
+        geofence_jump_km: 25,
       });
     });
+  });
+
+  it('refuses an impossible-jump distance below 10 km', async () => {
+    const { onSaveAppSettings } = renderModal();
+    openRadioSection();
+
+    fireEvent.change(screen.getByLabelText('Impossible jump'), { target: { value: '5' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    expect(
+      await screen.findByText('Impossible jump must be 0 (off) or between 10 and 300 km')
+    ).toBeInTheDocument();
+    expect(onSaveAppSettings).not.toHaveBeenCalled();
   });
 
   it('saves the age limit and malformed filter', async () => {

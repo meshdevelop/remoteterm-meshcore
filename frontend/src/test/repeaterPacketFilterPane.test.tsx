@@ -124,6 +124,25 @@ describe('PacketFilterPane', () => {
     vi.mocked(api.updateSettings).mockReset();
   });
 
+  describe('impossible jump (part of the geofence)', () => {
+    it('shows its share without changing the geofence count', () => {
+      renderPane({ ...shed, geo_jump: { enabled: true, km: 25, dropped: 3 } });
+      const geofence = row('Geofence');
+      expect(within(geofence).getByText('4')).toBeInTheDocument();
+      expect(geofence).toHaveTextContent('made-up start: 3 (jump over 25 km)');
+    });
+
+    it('says when the check is off', () => {
+      renderPane({ ...shed, geo_jump: { enabled: false, km: null, dropped: null } });
+      expect(row('Geofence')).toHaveTextContent('jump check off');
+    });
+
+    it('shows nothing on firmware without the rule', () => {
+      renderPane({ ...shed, geo_jump: null });
+      expect(row('Geofence')).not.toHaveTextContent(/jump/);
+    });
+  });
+
   describe('made-up hops and airtime gate', () => {
     const withRules: RepeaterFilterResponse = {
       ...shed,

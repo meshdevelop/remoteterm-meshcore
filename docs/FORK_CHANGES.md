@@ -58,7 +58,7 @@ With all settings at their defaults the fork behaves like upstream, apart from s
 
 - **Migrations: a separate track for the fork.** Upstream's migrations stay in `app/migrations/` with upstream's
   numbers (now up to `_072`) and record progress in SQLite's `user_version`, exactly as upstream. This fork's own
-  migrations live in `app/migrations/fork/` as `_001` – `_012` and record progress in a one-row table,
+  migrations live in `app/migrations/fork/` as `_001` – `_014` and record progress in a one-row table,
   `fork_schema_version`; they run after upstream's on every start (`app/database.py`). So a database coming from
   upstream (or from jkingsman's original) gets all fork migrations on its first start here; a database going back to
   upstream has an upstream-correct `user_version` and the fork's extra tables and columns are ignored there; and new
@@ -176,6 +176,17 @@ repeaters with a known location:
   inside, but heading out → dropped. A route that only passes the circle comes from outside first and is kept.
   "Why was this kept?" and the drop log say "heading out from inside". The same rule belongs in the repeater
   firmware's geofence (`GeoFenceFilter.h`).
+- **Impossible jump** (`geofence_jump_km`, 0 = off, otherwise 10 – 300 km). Spam since 29 Dec starts with 3 to 5
+  made-up hops from one random area, followed by the real path from Amsterdam: `9A71 2BE4 75AF` (over 100 km away),
+  then `C337 D2AF 64D4`. Those hops outvote the real start. A path that would be kept is therefore judged again from
+  the hop behind every step longer than this distance; when it then starts inside, it is hidden. The step is measured
+  between two consecutive located hops, taking the nearest of their candidates, and each hop without a location in
+  between allows the distance once more. At least two hops come before the jump. Only for 2- and 3-byte paths. The
+  rule only turns a "keep" into a drop. On 583 messages of 28/29 Dec, 25 km hid all 12 spam messages, 18 ordinary
+  ones with the same kind of made-up path (probably resent by the spammer), and none of the other 553; 20 km hid 12
+  of those too. It needs the locations of the made-up hops, so the map import (section 6). Same rule as `filter geo
+  jump` in the repeater firmware (`classifyWithJump()` in `GeoFence.h`, since v1.19.0.11). "Why was this kept?" and
+  the drop log name the jump ("behind a jump of 106 km to hop 4").
 
 Always let through:
 
@@ -186,10 +197,10 @@ Always let through:
 
 Each rule came from a real spam path that got through an earlier version; the commit messages describe them.
 
-**Where.** Settings → Radio, "Geofence Channel Messages" (centre, radius, reply window). Which channels are
+**Where.** Settings → Radio, "Geofence Channel Messages" (centre, radius, reply window, impossible jump). Which channels are
 geofenced is set per channel (section 7).
 
-**Commits.** `89a2ee3`, `5bc5b49`, `551f3b3`, `fbd17ef`, `5fdd71a`, `a1a3231`, `23c58c4` · fork migration `_003`.
+**Commits.** `89a2ee3`, `5bc5b49`, `551f3b3`, `fbd17ef`, `5fdd71a`, `a1a3231`, `23c58c4` · fork migrations `_003`, `_014` (impossible jump).
 
 ## 6. Repeater locations from the MeshCore map
 
@@ -319,8 +330,8 @@ the fork's firmware and the loop check (with its drops per packet type) wherever
 
 - Fetched over the mesh like the other panes, with a fixed set of read-only `filter` commands (admin login).
   `filter` goes first; on other firmware the pane stops there and says so, so other repeaters cost one request.
-- Load All fetches the basic set (7 commands: `filter`, `filter stats air`, `filter stats hops`, `filter geo`,
-  `filter stats loop`, `filter stats forged`, `filter stats air gate`); the "Packet Filter details" sub-section (own
+- Load All fetches the basic set (8 commands: `filter`, `filter stats air`, `filter stats hops`, `filter geo`,
+  `filter geo jump`, `filter stats loop`, `filter stats forged`, `filter stats air gate`); the "Packet Filter details" sub-section (own
   refresh icon, like Advert Intervals) fetches limits, per-rule breakdowns, the geofence statistics and the airtime
   per neighbour on demand. With a LAN session (section 17) all of these go over Wi-Fi.
 - **Loop check, two reply formats.** The loop check was this fork's until DMC built its own (18 Dec 2026); the fork
@@ -337,6 +348,9 @@ the fork's firmware and the loop check (with its drops per packet type) wherever
   over a LAN session, where the pages cost no airtime; over LoRa a "Load list" button reads it on request
   (`POST /contacts/{key}/repeater/filter-forged-list`, which uses the LAN too when connected). Nothing in the pane
   changes these rules.
+- **Impossible jump** (fork firmware from v1.19.0.11). The Geofence row adds `made-up start: 12 (jump over 25 km)` from
+  `filter geo jump`, or `jump check off`. These drops are part of the geofence's count, so they have no row of their
+  own. Nothing is shown on firmware without the rule.
 - **Rows in the firmware's order.** The rules are listed in the order `Filter::allowPacketForward()` applies them, so
   a packet stops at the first row that drops it: 1-byte path, Loop, Made-up hops, Airtime gate, Hop limit, Rate
   limit, Channel, Geofence, Malformed. Two rows are approximate, explained in their tooltip: channel messages and

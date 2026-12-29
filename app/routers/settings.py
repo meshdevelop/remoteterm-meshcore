@@ -9,12 +9,14 @@ from app.models import (
     CONTACT_TYPE_REPEATER,
     MADE_UP_HOPS_RUN_MAX,
     MADE_UP_HOPS_RUN_MIN,
+    MAX_GEOFENCE_JUMP_KM,
     MAX_GEOFENCE_RADIUS_KM,
     MAX_GEOFENCE_REPLY_WINDOW_MINUTES,
     MAX_MAP_IMPORT_RADIUS_KM,
     MAX_MESSAGE_AGE_LIMIT_MINUTES,
     MAX_REPLAY_FILTER_HOURS,
     MAX_SEND_GAP_SECONDS,
+    MIN_GEOFENCE_JUMP_KM,
     AppSettings,
     MapRepeaterLocation,
     TelemetryHistoryEntry,
@@ -187,6 +189,23 @@ class AppSettingsUpdate(BaseModel):
             "message on that channel (0 = off)"
         ),
     )
+    geofence_jump_km: float | None = Field(
+        default=None,
+        ge=0,
+        le=MAX_GEOFENCE_JUMP_KM,
+        description=(
+            "Judge the path again behind a step longer than this many km per hop "
+            f"(0 = off, otherwise at least {MIN_GEOFENCE_JUMP_KM})"
+        ),
+    )
+
+    @field_validator("geofence_jump_km")
+    @classmethod
+    def _jump_off_or_long_enough(cls, value: float | None) -> float | None:
+        if value and value < MIN_GEOFENCE_JUMP_KM:
+            raise ValueError(f"must be 0 (off) or at least {MIN_GEOFENCE_JUMP_KM}")
+        return value
+
     message_age_limit_minutes: int | None = Field(
         default=None,
         ge=0,
@@ -486,6 +505,8 @@ async def update_settings(update: AppSettingsUpdate) -> AppSettings:
         kwargs["geofence_channels"] = cleaned_channels
     if update.geofence_reply_window_minutes is not None:
         kwargs["geofence_reply_window_minutes"] = update.geofence_reply_window_minutes
+    if update.geofence_jump_km is not None:
+        kwargs["geofence_jump_km"] = update.geofence_jump_km
     if update.message_age_limit_minutes is not None:
         kwargs["message_age_limit_minutes"] = update.message_age_limit_minutes
     if update.malformed_filter is not None:
