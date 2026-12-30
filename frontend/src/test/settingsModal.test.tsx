@@ -534,6 +534,18 @@ describe('SettingsModal', () => {
     });
   });
 
+  it('saves logging every arrival of a stored channel message', async () => {
+    const { onSaveAppSettings } = renderModal();
+    openRadioSection();
+
+    fireEvent.click(screen.getByLabelText('Log Every Arrival of a Stored Channel Message'));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    await waitFor(() => {
+      expect(onSaveAppSettings).toHaveBeenCalledWith({ log_channel_repeats: true });
+    });
+  });
+
   it('saves the spam run block', async () => {
     const { onSaveAppSettings } = renderModal();
     openRadioSection();

@@ -9,6 +9,7 @@ from app.models import Message, MessagePath
 from app.repository import (
     AppSettingsRepository,
     ContactRepository,
+    MapRepeaterLocationRepository,
     MessageRepository,
     RawPacketRepository,
 )
@@ -31,6 +32,16 @@ class _LiveIngest:
 
     key: str  # packet hash (the same for every route a packet arrives by)
     run_channel: bool
+
+
+# `via <hop> (<name>)` for the channel message being ingested in this task: appended
+# to its log lines. Empty outside packet ingest (the radio's fallback event has no path).
+_log_via: ContextVar[str] = ContextVar("_log_via", default="")
+
+
+def _via() -> str:
+    via = _log_via.get()
+    return f" {via}" if via else ""
 
 
 # Set while a live (not historical) channel message is ingested; None otherwise.
@@ -67,6 +78,39 @@ def truncate_for_log(text: str, max_chars: int = LOG_MESSAGE_PREVIEW_LEN) -> str
 def _format_channel_log_target(channel_name: str | None, channel_key: str) -> str:
     """Return a human-friendly channel label for logs."""
     return channel_name or channel_key
+
+
+async def describe_last_hop(path: str | None, path_len: int | None) -> str:
+    """`via <hop> (<name>)` for log lines: the repeater this copy was heard from.
+
+    The name comes from repeater contacts whose key starts with the hop (several:
+    the first with a `?`), else from the map import as `<name> (map)`. A 1-byte hop
+    gets no name: too many repeaters share it. No path: heard straight from the sender.
+    """
+    from app.path_utils import path_hops
+
+    hops = path_hops(path, path_len) if path else []
+    if not hops:
+        return "via direct"
+    hop = hops[-1]
+    label = hop.upper()
+    if len(hop) < 4:
+        return f"via {label}"
+    try:
+        names = await ContactRepository.get_repeater_names_by_prefix(hop, limit=2)
+        if not names:
+            imported = (await MapRepeaterLocationRepository.get_by_prefixes([hop])).get(
+                hop.lower(), []
+            )
+            names = [f"{c.name} (map)" for c in imported[:2] if c.name]
+    except Exception:  # a log decoration must never break ingest
+        logger.debug("last hop lookup failed", exc_info=True)
+        return f"via {label}"
+    if not names:
+        return f"via {label}"
+    if len(names) > 1:
+        return f"via {label} ({names[0]}?)"
+    return f"via {label} ({names[0]})"
 
 
 def format_contact_log_target(contact_name: str | None, public_key: str) -> str:
@@ -274,8 +318,11 @@ async def handle_duplicate_message(
     rssi: int | None = None,
     snr: float | None = None,
     broadcast_fn: BroadcastFn,
-) -> None:
-    """Handle a duplicate message by updating paths/acks on the existing record."""
+) -> Message | None:
+    """Handle a duplicate message by updating paths/acks on the existing record.
+
+    Returns the stored message it duplicates, or None when it can't be found.
+    """
     existing_msg = await MessageRepository.get_by_content(
         msg_type=msg_type,
         conversation_key=conversation_key,
@@ -290,7 +337,7 @@ async def handle_duplicate_message(
             label,
             conversation_key[:12],
         )
-        return
+        return None
 
     await reconcile_duplicate_message(
         existing_msg=existing_msg,
@@ -302,6 +349,7 @@ async def handle_duplicate_message(
         snr=snr,
         broadcast_fn=broadcast_fn,
     )
+    return existing_msg
 
 
 async def find_channel_replay(
@@ -340,10 +388,11 @@ async def find_channel_replay(
             received_at=received_at,
         )
         logger.info(
-            'Dropped replayed channel message "%s" for %r (replays msg ID %d)',
+            'Dropped replayed channel message "%s" for %r (replays msg ID %d)%s',
             truncate_for_log(text),
             _format_channel_log_target(channel_name, conversation_key),
             original_id,
+            _via(),
         )
     return original_id
 
@@ -390,11 +439,12 @@ async def drop_by_basic_filters(
         received_at=received_at,
     )
     logger.info(
-        'Dropped channel message "%s" for %r: %s (%s)',
+        'Dropped channel message "%s" for %r: %s (%s)%s',
         truncate_for_log(text),
         _format_channel_log_target(channel_name, conversation_key),
         reason,
         detail,
+        _via(),
     )
     return True
 
@@ -448,11 +498,12 @@ async def drop_by_blocked_hop(
         received_at=received_at,
     )
     logger.info(
-        'Dropped channel message "%s" for %r: blocked_hop (hop %d %s)',
+        'Dropped channel message "%s" for %r: blocked_hop (hop %d %s)%s',
         truncate_for_log(text),
         _format_channel_log_target(channel_name, conversation_key),
         index,
         hop,
+        _via(),
     )
     return True
 
@@ -500,14 +551,33 @@ async def drop_by_geofence(
         received_at=received_at,
     )
     logger.info(
-        'Dropped channel message "%s" for %r: origin inside the geofence (%d of %d: %s)',
+        'Dropped channel message "%s" for %r: origin inside the geofence (%d of %d: %s)%s',
         truncate_for_log(text),
         _format_channel_log_target(channel_name, conversation_key),
         origin.inside_votes,
         len(origin.votes),
         origin.describe(),
+        _via(),
     )
     return True
+
+
+async def _log_repeat_arrival(
+    existing: Message, channel_name: str | None, conversation_key: str
+) -> None:
+    """One INFO line per live arrival of a stored channel message, when switched on."""
+    from app.services.channel_filters import channel_filters
+
+    if not (await channel_filters(conversation_key)).log_repeats:
+        return
+    logger.info(
+        'Heard again: %schannel message "%s" for %r (msg ID %d)%s',
+        "own " if existing.outgoing else "",
+        truncate_for_log(existing.text),
+        _format_channel_log_target(channel_name, conversation_key),
+        existing.id,
+        _via(),
+    )
 
 
 async def drop_by_run_block(
@@ -560,12 +630,13 @@ async def drop_by_run_block(
     )
     run_block.note_dropped()
     logger.info(
-        'Dropped channel message "%s" for %r: run_block (%s, hop %d %s inside)',
+        'Dropped channel message "%s" for %r: run_block (%s, hop %d %s inside)%s',
         truncate_for_log(text),
         _format_channel_log_target(channel_name, conversation_key),
         cause,
         index,
         hop,
+        _via(),
     )
     return True
 
@@ -635,6 +706,7 @@ async def create_message_from_decrypted(
             packet_hash=packet_hash,
         )
     live_token = _live_ingest.set(live)
+    via_token = _log_via.set(await describe_last_hop(path, path_len))
     try:
         return await _ingest_channel_message(
             packet_id=packet_id,
@@ -657,6 +729,7 @@ async def create_message_from_decrypted(
             through=through if live is not None and live.run_channel else None,
         )
     finally:
+        _log_via.reset(via_token)
         _live_ingest.reset(live_token)
 
 
@@ -764,7 +837,7 @@ async def _ingest_channel_message(
     )
 
     if msg_id is None:
-        await handle_duplicate_message(
+        existing = await handle_duplicate_message(
             packet_id=packet_id,
             msg_type="CHAN",
             conversation_key=channel_key_normalized,
@@ -778,14 +851,17 @@ async def _ingest_channel_message(
             snr=snr,
             broadcast_fn=broadcast_fn,
         )
+        if existing is not None and realtime:
+            await _log_repeat_arrival(existing, channel_name, channel_key_normalized)
         return None
 
     logger.info(
-        'Stored channel message "%s" for %r (msg ID %d in chan ID %s)',
+        'Stored channel message "%s" for %r (msg ID %d in chan ID %s)%s',
         truncate_for_log(text),
         _format_channel_log_target(channel_name, channel_key_normalized),
         msg_id,
         channel_key_normalized,
+        _via(),
     )
     await RawPacketRepository.mark_decrypted(packet_id, msg_id)
 

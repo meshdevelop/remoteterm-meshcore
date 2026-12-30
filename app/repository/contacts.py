@@ -290,6 +290,21 @@ class ContactRepository:
         return result
 
     @staticmethod
+    async def get_repeater_names_by_prefix(prefix: str, limit: int = 3) -> list[str]:
+        """Names of the repeaters whose key starts with ``prefix`` (a path hop), by name."""
+        prefix = prefix.lower()
+        if not prefix:
+            return []
+        async with db.readonly() as conn:
+            async with conn.execute(
+                "SELECT name FROM contacts WHERE type = ? AND public_key LIKE ? "
+                "AND name IS NOT NULL AND name != '' ORDER BY name LIMIT ?",
+                (CONTACT_TYPE_REPEATER, f"{prefix}%", limit),
+            ) as cursor:
+                rows = await cursor.fetchall()
+        return [row["name"] for row in rows]
+
+    @staticmethod
     async def get_all(limit: int = 100, offset: int = 0) -> list[Contact]:
         async with db.readonly() as conn:
             async with conn.execute(

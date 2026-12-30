@@ -42,10 +42,11 @@ pull requests, each section below is written so it can be used as the body of an
 | 27 | Made-up hops filter (the repeater's `filter forged` list, applied by RemoteTerm) | off | [→](#27-made-up-hops-filter) |
 | 28 | Blocked repeaters: hide channel messages that came through one of them | off (empty list) | [→](#28-blocked-repeaters) |
 | 29 | Spam run block: during a spam run, hide what comes through the circle | off | [→](#29-spam-run-block) |
+| 30 | Service log names the repeater each channel message came from; optional line per repeat arrival | `via` always, repeats off | [→](#30-which-repeater-a-channel-message-came-from) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from sections 9 (restart behaviour),
-10 – 13, 15, 16, 18 – 20 and 22 – 29.
+10 – 13, 15, 16, 18 – 20 and 22 – 30.
 
 ### Fit with upstream's guiding principles
 
@@ -627,6 +628,29 @@ Hidden" count per tracked channel.
 `_minutes`, `geofence_run_channels` (fork migration 16). Code: `app/services/run_block.py` (no database access),
 `drop_by_run_block()` and `_start_live_ingest()` in `app/services/messages.py`, `hop_through_circle()` in
 `app/services/geofence.py`.
+
+## 30. Which repeater a channel message came from
+
+**Problem.** To see whether your own repeater stops spam that other repeaters pass on, you need to know which
+repeater handed each copy to the companion: the last hop of its path.
+
+**What it does.**
+- Every channel log line ends in `via <hop> (<name>)`: "Stored channel message", every "Dropped channel message"
+  (all filters) and "Dropped replayed channel message". The name is the repeater contact whose key starts with the
+  hop; several: the first with a `?`; none: the map import's name as `<name> (map)`, else just the hash. A message
+  heard straight from the sender says `via direct`; a 1-byte hop gets no name (too many repeaters share it).
+  A dropped message is judged again on every arrival, so each copy already got a line; now each line also says
+  where it came from.
+- **Repeat arrivals of stored messages** (off by default): a copy of a message that was already stored only adds
+  a path. With "Log Every Arrival of a Stored Channel Message" (Settings → Messaging) each copy also gets an INFO
+  line: `Heard again: channel message "Ron: test" for 'Public' (msg ID 5012) via 3DD6 (RAK NL-NTO)`; your own
+  messages heard back say `own channel message`. Per channel overridable in the channel's filter settings ("Log
+  every arrival": Default / On / Off). Historical decryption logs no repeats.
+
+**Settings.** `app_settings.log_channel_repeats`, `channels.log_repeats` (NULL = default; fork migration 17;
+`POST /channels/{key}/filters` leaves it unchanged when `log_repeats` isn't sent). Code: `describe_last_hop()` and
+`_log_repeat_arrival()` in `app/services/messages.py` (the `via` text is set per ingest in the `_log_via`
+ContextVar).
 
 ## Suggested upstream issues
 

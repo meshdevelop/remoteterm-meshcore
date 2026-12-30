@@ -104,6 +104,13 @@ class ChannelFiltersRequest(BaseModel):
     repeated_hop: bool | None = Field(
         default=None, description="Repeated-hop filter: null = global, false = off, true = on"
     )
+    log_repeats: bool | None = Field(
+        default=None,
+        description=(
+            "Log every arrival of a stored message: null = global, false = off, true = on. "
+            "Left unchanged when not sent"
+        ),
+    )
 
 
 def _derive_channel_identity(
@@ -509,6 +516,11 @@ async def set_channel_filters(key: str, request: ChannelFiltersRequest) -> Chann
         malformed=request.malformed,
         one_byte=request.one_byte,
         repeated_hop=request.repeated_hop,
+        **(
+            {"log_repeats": request.log_repeats}
+            if "log_repeats" in request.model_fields_set
+            else {}
+        ),
     )
     refreshed = await ChannelRepository.get_by_key(channel.key)
     if refreshed is None:

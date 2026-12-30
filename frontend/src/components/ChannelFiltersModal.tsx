@@ -74,6 +74,7 @@ export function ChannelFiltersModal({ open, onClose, channel }: ChannelFiltersMo
   const [malformed, setMalformed] = useState<'default' | 'on' | 'off'>('default');
   const [oneByte, setOneByte] = useState<'default' | 'on' | 'off'>('default');
   const [repeatedHop, setRepeatedHop] = useState<'default' | 'on' | 'off'>('default');
+  const [logRepeats, setLogRepeats] = useState<'default' | 'on' | 'off'>('default');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -94,6 +95,7 @@ export function ChannelFiltersModal({ open, onClose, channel }: ChannelFiltersMo
     setRepeatedHop(
       channel.filter_repeated_hop == null ? 'default' : channel.filter_repeated_hop ? 'on' : 'off'
     );
+    setLogRepeats(channel.log_repeats == null ? 'default' : channel.log_repeats ? 'on' : 'off');
     api.getSettings().then(setSettings).catch(console.error);
   }, [open, channel]);
 
@@ -102,6 +104,7 @@ export function ChannelFiltersModal({ open, onClose, channel }: ChannelFiltersMo
   const globalMalformed = settings?.malformed_filter ?? false;
   const globalOneByte = settings?.one_byte_filter ?? false;
   const globalRepeatedHop = settings?.repeated_hop_filter ?? false;
+  const globalLogRepeats = settings?.log_channel_repeats ?? false;
   const geofenceConfigured =
     !!settings &&
     settings.geofence_radius_km > 0 &&
@@ -133,6 +136,7 @@ export function ChannelFiltersModal({ open, onClose, channel }: ChannelFiltersMo
         malformed: malformed === 'default' ? null : malformed === 'on',
         one_byte: oneByte === 'default' ? null : oneByte === 'on',
         repeated_hop: repeatedHop === 'default' ? null : repeatedHop === 'on',
+        log_repeats: logRepeats === 'default' ? null : logRepeats === 'on',
       });
       toast.success(`Filters saved for ${channel.name}`);
       onClose();
@@ -272,6 +276,24 @@ export function ChannelFiltersModal({ open, onClose, channel }: ChannelFiltersMo
               ]}
               onChange={setRepeatedHop}
             />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label>Log every arrival</Label>
+            <Segmented
+              label="Log every arrival"
+              value={logRepeats}
+              options={[
+                { value: 'default', label: `Default (${globalLogRepeats ? 'on' : 'off'})` },
+                { value: 'on', label: 'On' },
+                { value: 'off', label: 'Off' },
+              ]}
+              onChange={setLogRepeats}
+            />
+            <p className="text-xs text-muted-foreground">
+              Not a filter: adds a line to the service log each time a stored message is heard
+              again, with the repeater it came from.
+            </p>
           </div>
 
           {error && <p className="text-sm text-destructive">{error}</p>}

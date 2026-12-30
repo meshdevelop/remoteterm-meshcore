@@ -70,6 +70,9 @@ describe('ChannelFiltersModal', () => {
     fireEvent.click(oneByteGroup.querySelectorAll('[role="radio"]')[1]); // hide
     const repeatedGroup = screen.getByRole('radiogroup', { name: 'Messages with a repeated hop' });
     fireEvent.click(repeatedGroup.querySelectorAll('[role="radio"]')[1]); // hide
+    const logGroup = screen.getByRole('radiogroup', { name: 'Log every arrival' });
+    expect(logGroup.querySelectorAll('[role="radio"]')[0]).toHaveTextContent('Default (off)');
+    fireEvent.click(logGroup.querySelectorAll('[role="radio"]')[1]); // on
     fireEvent.click(screen.getByRole('button', { name: 'Save filters for #test' }));
 
     await waitFor(() => {
@@ -80,6 +83,7 @@ describe('ChannelFiltersModal', () => {
         malformed: false,
         one_byte: true,
         repeated_hop: true,
+        log_repeats: true,
       });
     });
     expect(onClose).toHaveBeenCalled();

@@ -266,6 +266,10 @@ class AppSettingsUpdate(BaseModel):
         default=None,
         description="Hide channel messages whose path uses 1-byte hop hashes",
     )
+    log_channel_repeats: bool | None = Field(
+        default=None,
+        description="Log every arrival of a stored channel message (default for all channels)",
+    )
     repeated_hop_filter: bool | None = Field(
         default=None,
         description="Hide channel messages whose route contains the same hop hash twice",
@@ -565,6 +569,8 @@ async def update_settings(update: AppSettingsUpdate) -> AppSettings:
         kwargs["one_byte_filter"] = update.one_byte_filter
     if update.repeated_hop_filter is not None:
         kwargs["repeated_hop_filter"] = update.repeated_hop_filter
+    if update.log_channel_repeats is not None:
+        kwargs["log_channel_repeats"] = update.log_channel_repeats
     if update.made_up_hops_filter is not None:
         kwargs["made_up_hops_filter"] = update.made_up_hops_filter
     if update.made_up_hops_list is not None:

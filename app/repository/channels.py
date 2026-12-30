@@ -1,4 +1,5 @@
 import time
+from types import EllipsisType
 
 from app.database import db
 from app.models import Channel
@@ -24,6 +25,7 @@ def _row_to_channel(row) -> Channel:
         filter_repeated_hop=(
             None if row["filter_repeated_hop"] is None else bool(row["filter_repeated_hop"])
         ),
+        log_repeats=None if row["log_repeats"] is None else bool(row["log_repeats"]),
     )
 
 
@@ -53,7 +55,7 @@ class ChannelRepository:
                 """
                 SELECT key, name, is_hashtag, on_radio, flood_scope_override, path_hash_mode_override, last_read_at, favorite, muted,
                        filter_geofence, filter_replay_hours, filter_age_minutes, filter_malformed, filter_one_byte,
-                       filter_repeated_hop
+                       filter_repeated_hop, log_repeats
                 FROM channels
                 WHERE key = ?
                 """,
@@ -69,7 +71,7 @@ class ChannelRepository:
                 """
                 SELECT key, name, is_hashtag, on_radio, flood_scope_override, path_hash_mode_override, last_read_at, favorite, muted,
                        filter_geofence, filter_replay_hours, filter_age_minutes, filter_malformed, filter_one_byte,
-                       filter_repeated_hop
+                       filter_repeated_hop, log_repeats
                 FROM channels
                 ORDER BY name
                 """
@@ -145,9 +147,18 @@ class ChannelRepository:
         malformed: bool | None,
         one_byte: bool | None = None,
         repeated_hop: bool | None = None,
+        log_repeats: bool | None | EllipsisType = ...,
     ) -> bool:
-        """Set the per-channel spam filter overrides. Returns True if the row exists."""
+        """Set the per-channel spam filter overrides. Returns True if the row exists.
+
+        ``log_repeats`` is left as it is unless given (``...`` = unchanged).
+        """
         async with db.tx() as conn:
+            if not isinstance(log_repeats, EllipsisType):
+                await conn.execute(
+                    "UPDATE channels SET log_repeats = ? WHERE key = ?",
+                    (None if log_repeats is None else (1 if log_repeats else 0), key.upper()),
+                )
             cursor = await conn.execute(
                 "UPDATE channels SET filter_geofence = ?, filter_replay_hours = ?, "
                 "filter_age_minutes = ?, filter_malformed = ?, filter_one_byte = ?, "

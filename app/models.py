@@ -394,6 +394,13 @@ class Channel(BaseModel):
         default=None,
         description="Repeated-hop filter for this channel: null = global, false = off, true = on",
     )
+    log_repeats: bool | None = Field(
+        default=None,
+        description=(
+            "Log every arrival of a stored message on this channel: null = global "
+            "(log_channel_repeats), false = off, true = on"
+        ),
+    )
 
 
 class ChannelMessageCounts(BaseModel):
@@ -1553,6 +1560,13 @@ class AppSettings(BaseModel):
         description=(
             "Hide incoming channel messages whose path uses 1-byte hop hashes "
             "(old firmware or default settings; too short to tell repeaters apart)"
+        ),
+    )
+    log_channel_repeats: bool = Field(
+        default=False,
+        description=(
+            "Log every arrival of a stored channel message in the service log (INFO), with "
+            "the repeater it was heard from; per channel overridable (channels.log_repeats)"
         ),
     )
     repeated_hop_filter: bool = Field(
