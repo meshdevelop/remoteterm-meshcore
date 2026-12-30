@@ -437,6 +437,7 @@ class ChannelFilteredCounts(BaseModel):
     repeated_hop: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
     made_up_hops: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
     blocked_hop: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
+    run_block: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
 
 
 class ChannelDetail(BaseModel):
@@ -1318,6 +1319,12 @@ MADE_UP_HOPS_RUN_MIN = 2
 MADE_UP_HOPS_RUN_MAX = 8
 MADE_UP_HOPS_MAX_ENTRIES = 128
 BLOCKED_HOPS_MAX_ENTRIES = 32
+# Spam run block, same limits as the repeater firmware's `filter geo run`.
+# A count of 0 switches that trigger off.
+RUN_COUNT_MIN = 3
+RUN_COUNT_MAX = 100
+RUN_FAST_MINUTES_MAX = 60
+RUN_SLOW_MINUTES_MAX = 120
 MAX_MESSAGE_AGE_LIMIT_MINUTES = 10080
 
 
@@ -1526,6 +1533,26 @@ class AppSettings(BaseModel):
         ge=MADE_UP_HOPS_RUN_MIN,
         le=MADE_UP_HOPS_RUN_MAX,
         description="How many hops from the start must all be on the list",
+    )
+    geofence_run_enabled: bool = Field(
+        default=False,
+        description=(
+            "Spam run block: while a run is on, hide live messages on the run channels that "
+            "came through the circle (like the repeater firmware's `filter geo run`)"
+        ),
+    )
+    geofence_run_fast_count: int = Field(
+        default=10, description="Fast trigger: spam drops in the fast window (0 = off)"
+    )
+    geofence_run_fast_minutes: int = Field(default=10, description="Fast window, minutes")
+    geofence_run_slow_count: int = Field(
+        default=20,
+        description="Slow trigger: messages through the circle in the slow window (0 = off)",
+    )
+    geofence_run_slow_minutes: int = Field(default=30, description="Slow window, minutes")
+    geofence_run_channels: list[str] = Field(
+        default_factory=lambda: ["8B3387E9C5CDEA6AC9E5EDBAA115CD72"],
+        description="Channel keys the run block applies to (default Public)",
     )
     blocked_hops_list: list[str] = Field(
         default_factory=list,

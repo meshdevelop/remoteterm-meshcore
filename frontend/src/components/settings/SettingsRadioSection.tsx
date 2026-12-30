@@ -18,6 +18,7 @@ import { api } from '../../api';
 import { clearImportedRepeaterLocationsCache } from '../../hooks/useImportedRepeaterLocations';
 import { RADIO_PRESETS } from '../../utils/radioPresets';
 import { stripRegionScopePrefix } from '../../utils/regionScope';
+import { SpamRunSettings, type SpamRunFields } from './SpamRunSettings';
 import type {
   AppSettings,
   AppSettingsUpdate,
@@ -219,6 +220,14 @@ export function SettingsRadioSection({
   const [madeUpHopsFilter, setMadeUpHopsFilter] = useState(false);
   const [madeUpHopsList, setMadeUpHopsList] = useState('');
   const [blockedHopsList, setBlockedHopsList] = useState('');
+  const [spamRun, setSpamRun] = useState<SpamRunFields>({
+    enabled: false,
+    fastCount: '10',
+    fastMinutes: '10',
+    slowCount: '20',
+    slowMinutes: '30',
+    channels: [],
+  });
   const [madeUpHopsRun, setMadeUpHopsRun] = useState('3');
   const [geofenceLat, setGeofenceLat] = useState('');
   const [geofenceLon, setGeofenceLon] = useState('');
@@ -269,6 +278,14 @@ export function SettingsRadioSection({
     setMadeUpHopsFilter(appSettings.made_up_hops_filter ?? false);
     setMadeUpHopsList((appSettings.made_up_hops_list ?? []).join(', '));
     setBlockedHopsList((appSettings.blocked_hops_list ?? []).join(', '));
+    setSpamRun({
+      enabled: appSettings.geofence_run_enabled ?? false,
+      fastCount: String(appSettings.geofence_run_fast_count ?? 10),
+      fastMinutes: String(appSettings.geofence_run_fast_minutes ?? 10),
+      slowCount: String(appSettings.geofence_run_slow_count ?? 20),
+      slowMinutes: String(appSettings.geofence_run_slow_minutes ?? 30),
+      channels: appSettings.geofence_run_channels ?? [],
+    });
     setMadeUpHopsRun(String(appSettings.made_up_hops_run ?? 3));
     setGeofenceLat(appSettings.geofence_lat == null ? '' : String(appSettings.geofence_lat));
     setGeofenceLon(appSettings.geofence_lon == null ? '' : String(appSettings.geofence_lon));
@@ -565,6 +582,65 @@ export function SettingsRadioSection({
           return;
         }
         update.blocked_hops_list = parsedBlocked;
+      }
+
+      // Spam run block
+      if (spamRun.enabled !== (appSettings.geofence_run_enabled ?? false)) {
+        update.geofence_run_enabled = spamRun.enabled;
+      }
+      const runNumbers: {
+        value: string;
+        current: number;
+        key:
+          | 'geofence_run_fast_count'
+          | 'geofence_run_fast_minutes'
+          | 'geofence_run_slow_count'
+          | 'geofence_run_slow_minutes';
+        ok: (n: number) => boolean;
+        error: string;
+      }[] = [
+        {
+          value: spamRun.fastCount,
+          current: appSettings.geofence_run_fast_count ?? 10,
+          key: 'geofence_run_fast_count',
+          ok: (n) => n === 0 || (n >= 3 && n <= 100),
+          error: 'Spam run fast count must be 0 (off) or 3 to 100',
+        },
+        {
+          value: spamRun.fastMinutes,
+          current: appSettings.geofence_run_fast_minutes ?? 10,
+          key: 'geofence_run_fast_minutes',
+          ok: (n) => n >= 1 && n <= 60,
+          error: 'Spam run fast window must be 1 to 60 minutes',
+        },
+        {
+          value: spamRun.slowCount,
+          current: appSettings.geofence_run_slow_count ?? 20,
+          key: 'geofence_run_slow_count',
+          ok: (n) => n === 0 || (n >= 3 && n <= 100),
+          error: 'Spam run slow count must be 0 (off) or 3 to 100',
+        },
+        {
+          value: spamRun.slowMinutes,
+          current: appSettings.geofence_run_slow_minutes ?? 30,
+          key: 'geofence_run_slow_minutes',
+          ok: (n) => n >= 1 && n <= 120,
+          error: 'Spam run slow window must be 1 to 120 minutes',
+        },
+      ];
+      for (const field of runNumbers) {
+        const n = Number(field.value);
+        if (field.value.trim() === '' || n === field.current) continue;
+        if (!Number.isInteger(n) || !field.ok(n)) {
+          setFloodError(field.error);
+          return;
+        }
+        update[field.key] = n;
+      }
+      if (
+        JSON.stringify(spamRun.channels) !== JSON.stringify(appSettings.geofence_run_channels ?? [])
+      ) {
+        update.geofence_run_channels = spamRun.channels;
       }
 
       // Geofence: centre, radius (0 = off), reply window and impossible jump.
@@ -1786,6 +1862,10 @@ export function SettingsRadioSection({
           ordinary messages that came in over a long link. It needs the locations of the made-up
           repeaters, so keep the map import below on. Only for paths with 2- or 3-byte hashes.
         </p>
+      </div>
+
+      <div className="space-y-2">
+        <SpamRunSettings value={spamRun} onChange={setSpamRun} />
       </div>
 
       <div className="space-y-2">

@@ -165,6 +165,7 @@ frontend/src/
 │   │   ├── SettingsStatisticsSection.tsx # Read-only mesh network stats (incl. region-scope adoption)
 │   │   ├── SettingsSessionsSection.tsx  # Login & Sessions: log out, active sessions with per-session log out (session login), setup hint otherwise
 │   │   ├── SettingsAboutSection.tsx     # Version, author, license, links
+│   │   ├── SpamRunSettings.tsx          # Spam run block fields (in SettingsRadioSection's form state) + "Spam run since …" indicator (GET /settings/spam-run, polled every 30 s)
 │   │   ├── ThemeSelector.tsx           # Color theme picker
 │   │   └── BulkDeleteContactsModal.tsx # Bulk contact deletion dialog
 │   ├── repeater/

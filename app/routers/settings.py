@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -18,6 +19,10 @@ from app.models import (
     MAX_REPLAY_FILTER_HOURS,
     MAX_SEND_GAP_SECONDS,
     MIN_GEOFENCE_JUMP_KM,
+    RUN_COUNT_MAX,
+    RUN_COUNT_MIN,
+    RUN_FAST_MINUTES_MAX,
+    RUN_SLOW_MINUTES_MAX,
     AppSettings,
     MapRepeaterLocation,
     TelemetryHistoryEntry,
@@ -206,6 +211,46 @@ class AppSettingsUpdate(BaseModel):
         if value and value < MIN_GEOFENCE_JUMP_KM:
             raise ValueError(f"must be 0 (off) or at least {MIN_GEOFENCE_JUMP_KM}")
         return value
+
+    geofence_run_enabled: bool | None = Field(
+        default=None, description="Spam run block on/off (like `filter geo run`)"
+    )
+    geofence_run_fast_count: int | None = Field(
+        default=None, description=f"0 (off) or {RUN_COUNT_MIN}-{RUN_COUNT_MAX}"
+    )
+    geofence_run_fast_minutes: int | None = Field(
+        default=None, ge=1, le=RUN_FAST_MINUTES_MAX, description="Fast window, minutes"
+    )
+    geofence_run_slow_count: int | None = Field(
+        default=None, description=f"0 (off) or {RUN_COUNT_MIN}-{RUN_COUNT_MAX}"
+    )
+    geofence_run_slow_minutes: int | None = Field(
+        default=None, ge=1, le=RUN_SLOW_MINUTES_MAX, description="Slow window, minutes"
+    )
+    geofence_run_channels: list[str] | None = Field(
+        default=None, description="Channel keys (32 hex) the run block applies to"
+    )
+
+    @field_validator("geofence_run_fast_count", "geofence_run_slow_count")
+    @classmethod
+    def _run_count_off_or_in_range(cls, value: int | None) -> int | None:
+        if value is not None and value != 0 and not RUN_COUNT_MIN <= value <= RUN_COUNT_MAX:
+            raise ValueError(f"must be 0 (off) or {RUN_COUNT_MIN}-{RUN_COUNT_MAX}")
+        return value
+
+    @field_validator("geofence_run_channels")
+    @classmethod
+    def _run_channel_keys(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        keys: list[str] = []
+        for key in value:
+            key = key.strip().upper()
+            if not re.fullmatch(r"[0-9A-F]{32}", key):
+                raise ValueError(f"not a channel key: {key!r}")
+            if key not in keys:
+                keys.append(key)
+        return keys
 
     message_age_limit_minutes: int | None = Field(
         default=None,
@@ -529,6 +574,17 @@ async def update_settings(update: AppSettingsUpdate) -> AppSettings:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     if update.made_up_hops_run is not None:
         kwargs["made_up_hops_run"] = update.made_up_hops_run
+    for field in (
+        "geofence_run_enabled",
+        "geofence_run_fast_count",
+        "geofence_run_fast_minutes",
+        "geofence_run_slow_count",
+        "geofence_run_slow_minutes",
+        "geofence_run_channels",
+    ):
+        value = getattr(update, field)
+        if value is not None:
+            kwargs[field] = value
     if update.blocked_hops_list is not None:
         try:
             kwargs["blocked_hops_list"] = normalize_made_up_hops(
@@ -612,6 +668,27 @@ async def _background_map_import() -> None:
         await run_map_import()
     except Exception as exc:
         logger.warning("Map import failed: %s", exc)
+
+
+class SpamRunStatus(BaseModel):
+    enabled: bool = Field(description="Run block switched on with at least one run channel")
+    active: bool = Field(description="A spam run is on now")
+    since: int | None = Field(default=None, description="Unix time the current run started")
+    fast_now: int = Field(description="Spam drops in the fast window")
+    slow_now: int = Field(description="Messages through the circle in the slow window")
+    runs: int = Field(description="Runs since the server started")
+    dropped: int = Field(description="Messages hidden by the run block since the server started")
+
+
+@router.get("/spam-run", response_model=SpamRunStatus)
+async def get_spam_run_status() -> SpamRunStatus:
+    """Whether the spam run block is on now. Kept in memory: resets on restart."""
+    import time
+
+    from app.services.run_block import run_block
+
+    status = run_block.status(int(time.time()), await AppSettingsRepository.get())
+    return SpamRunStatus(**status.__dict__)
 
 
 @router.get("/map-import/locations", response_model=list[MapRepeaterLocation])

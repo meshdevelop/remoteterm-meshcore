@@ -534,6 +534,33 @@ describe('SettingsModal', () => {
     });
   });
 
+  it('saves the spam run block', async () => {
+    const { onSaveAppSettings } = renderModal();
+    openRadioSection();
+
+    fireEvent.click(screen.getByLabelText('Spam Run Block'));
+    fireEvent.change(screen.getByLabelText('Slow'), { target: { value: '0' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    await waitFor(() => {
+      expect(onSaveAppSettings).toHaveBeenCalledWith({
+        geofence_run_enabled: true,
+        geofence_run_slow_count: 0,
+      });
+    });
+  });
+
+  it('refuses a spam run count below 3', async () => {
+    const { onSaveAppSettings } = renderModal();
+    openRadioSection();
+
+    fireEvent.change(screen.getByLabelText('Fast'), { target: { value: '2' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    expect(await screen.findByText(/fast count must be 0 \(off\) or 3 to 100/)).toBeInTheDocument();
+    expect(onSaveAppSettings).not.toHaveBeenCalled();
+  });
+
   it('saves the blocked repeaters', async () => {
     const { onSaveAppSettings } = renderModal();
     openRadioSection();

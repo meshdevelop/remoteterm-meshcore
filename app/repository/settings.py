@@ -37,6 +37,7 @@ _JSON_COLUMNS = frozenset(
         "geofence_channels",
         "made_up_hops_list",
         "blocked_hops_list",
+        "geofence_run_channels",
     }
 )
 _DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
@@ -78,6 +79,12 @@ class SettingsUpdate(TypedDict, total=False):
     made_up_hops_list: list[str] | None
     made_up_hops_run: int | None
     blocked_hops_list: list[str] | None
+    geofence_run_enabled: bool | None
+    geofence_run_fast_count: int | None
+    geofence_run_fast_minutes: int | None
+    geofence_run_slow_count: int | None
+    geofence_run_slow_minutes: int | None
+    geofence_run_channels: list[str] | None
     map_import_enabled: bool | None
     map_import_radius_km: float | None
     map_import_last_at: int | None
@@ -193,6 +200,14 @@ class AppSettingsRepository:
                 MADE_UP_HOPS_RUN_MAX,
             ),
             blocked_hops_list=_json_column(row, "blocked_hops_list", []),
+            geofence_run_enabled=bool(_number_column(row, "geofence_run_enabled", int, 0)),
+            geofence_run_fast_count=_number_column(row, "geofence_run_fast_count", int, 10),
+            geofence_run_fast_minutes=_number_column(row, "geofence_run_fast_minutes", int, 10),
+            geofence_run_slow_count=_number_column(row, "geofence_run_slow_count", int, 20),
+            geofence_run_slow_minutes=_number_column(row, "geofence_run_slow_minutes", int, 30),
+            geofence_run_channels=_json_column(
+                row, "geofence_run_channels", ["8B3387E9C5CDEA6AC9E5EDBAA115CD72"]
+            ),
             map_import_enabled=bool(_number_column(row, "map_import_enabled", int, 0)),
             map_import_radius_km=_number_column(row, "map_import_radius_km", float, 300.0),
             map_import_last_at=_number_column(row, "map_import_last_at", int, None),

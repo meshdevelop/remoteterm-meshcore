@@ -440,6 +440,20 @@ class _HaMqttPublisher(BaseMqttPublisher):
             await self._on_connected_callback()
 
 
+async def _spam_run_active() -> bool:
+    """Whether the spam run block is on now (False when it's switched off)."""
+    import time
+
+    from app.repository import AppSettingsRepository
+    from app.services.run_block import run_block
+
+    try:
+        return run_block.active(int(time.time()), await AppSettingsRepository.get())
+    except Exception:  # never let the run block break the health publish
+        logger.debug("spam run state unavailable", exc_info=True)
+        return False
+
+
 # ── Discovery config builders ─────────────────────────────────────────────
 
 
@@ -493,6 +507,24 @@ def _radio_discovery_configs(
 
         topic = f"homeassistant/sensor/meshcore_{nid}/{sensor['object_id']}/config"
         configs.append((topic, cfg))
+
+    # binary_sensor: spam run (the run block's state; off while it's switched off)
+    configs.append(
+        (
+            f"homeassistant/binary_sensor/meshcore_{nid}/spam_run/config",
+            {
+                "name": "Spam run",
+                "unique_id": f"meshcore_{nid}_spam_run",
+                "device": device,
+                "state_topic": state_topic,
+                "value_template": "{{ 'ON' if value_json.spam_run else 'OFF' }}",
+                "icon": "mdi:shield-alert",
+                "payload_on": "ON",
+                "payload_off": "OFF",
+                "expire_after": 120,
+            },
+        )
+    )
 
     return configs
 
@@ -595,6 +627,11 @@ _CHANNEL_SENSORS: list[dict[str, Any]] = [
         "name": "Blocked Repeater Hidden",
         "state_class": "total_increasing",
     },
+    {
+        "field": "run_block_hidden_total",
+        "name": "Spam Run Hidden",
+        "state_class": "total_increasing",
+    },
     {"field": "hidden_total", "name": "Hidden", "state_class": "total_increasing"},
     {"field": "messages_1h", "name": "Messages Last Hour", "state_class": "measurement"},
     {"field": "replay_hidden_1h", "name": "Replays Hidden Last Hour", "state_class": "measurement"},
@@ -671,6 +708,7 @@ async def _channel_stats_payload(channel_key: str) -> dict[str, int]:
     payload["repeated_hop_hidden_total"] = filtered.get("repeated_hop", {}).get("all_time", 0)
     payload["made_up_hops_hidden_total"] = filtered.get("made_up_hops", {}).get("all_time", 0)
     payload["blocked_hop_hidden_total"] = filtered.get("blocked_hop", {}).get("all_time", 0)
+    payload["run_block_hidden_total"] = filtered.get("run_block", {}).get("all_time", 0)
     payload["hidden_total"] = sum(c.get("all_time", 0) for c in filtered.values())
     payload["hidden_1h"] = sum(c.get("last_1h", 0) for c in filtered.values())
     return payload
@@ -1044,6 +1082,7 @@ class MqttHaModule(FanoutModule):
 
         nid = _node_id(self._radio_key)
         payload: dict[str, Any] = {"connected": data.get("connected", False)}
+        payload["spam_run"] = await _spam_run_active()
         payload.update({s["field"]: data.get(s["field"]) for s in _RADIO_SENSORS})
 
         # Normalize battery from millivolts to volts for consistency with

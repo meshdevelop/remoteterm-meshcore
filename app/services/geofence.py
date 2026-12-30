@@ -416,6 +416,53 @@ async def check_channel_geofence(
     return origin
 
 
+def first_hop_through_circle(
+    hops: Sequence[str],
+    located_by_hop: dict[str, list[Contact]],
+    center_lat: float,
+    center_lon: float,
+    radius_km: float,
+) -> int | None:
+    """0-based index of the first hop whose located candidates all lie inside, or None.
+
+    A packet with such a hop came through the circle, whatever its origin. Used by
+    the spam run block; a hop without a known location doesn't count.
+    """
+    for index, hop in enumerate(hops):
+        here = [
+            c
+            for c in located_by_hop.get(hop.lower(), [])
+            if c.lat is not None and c.lon is not None
+        ]
+        if here and all(
+            distance_km(center_lat, center_lon, c.lat, c.lon) <= radius_km  # type: ignore[arg-type]
+            for c in here
+        ):
+            return index
+    return None
+
+
+async def hop_through_circle(
+    path: str | None, path_len: int | None, settings: AppSettings
+) -> tuple[int, str] | None:
+    """(1-based index, hop) of the first hop of this path that lies inside the circle."""
+    if not geofence_active(settings) or not path:
+        return None
+    hops = path_hops(path, path_len)
+    if not hops:
+        return None
+    use_map = settings.map_import_enabled and len(hops[0]) >= 4
+    located = await located_repeaters_for_hops(hops, use_map=use_map)
+    index = first_hop_through_circle(
+        hops,
+        located,
+        settings.geofence_lat,  # type: ignore[arg-type]
+        settings.geofence_lon,  # type: ignore[arg-type]
+        settings.geofence_radius_km,
+    )
+    return None if index is None else (index + 1, hops[index])
+
+
 async def geofence_exemption(
     conversation_key: str, text: str, received_at: int, settings: AppSettings
 ) -> str | None:

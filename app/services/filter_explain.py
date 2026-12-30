@@ -29,6 +29,7 @@ FILTER_LABELS = {
     "repeated_hop": "Repeated hop",
     "made_up_hops": "Made-up hops",
     "blocked_hop": "Blocked repeater",
+    "run_block": "Spam run",
     "age": "Too old/new",
     "replay": "Replayed",
     "geofence": "Geofence",

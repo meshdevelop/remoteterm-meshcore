@@ -41,10 +41,11 @@ pull requests, each section below is written so it can be used as the body of an
 | 26 | Safari: sidebar redrawn after window switches and scrolling | Safari only | [→](#26-safari-sidebar-redrawn-after-window-switches-and-scrolling) |
 | 27 | Made-up hops filter (the repeater's `filter forged` list, applied by RemoteTerm) | off | [→](#27-made-up-hops-filter) |
 | 28 | Blocked repeaters: hide channel messages that came through one of them | off (empty list) | [→](#28-blocked-repeaters) |
+| 29 | Spam run block: during a spam run, hide what comes through the circle | off | [→](#29-spam-run-block) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from sections 9 (restart behaviour),
-10 – 13, 15, 16, 18 – 20 and 22 – 28.
+10 – 13, 15, 16, 18 – 20 and 22 – 29.
 
 ### Fit with upstream's guiding principles
 
@@ -585,6 +586,38 @@ geofence, a message that @-mentions this radio or arrives within the reply windo
 
 **Settings.** `app_settings.blocked_hops_list` (JSON, fork migration 15). Code: `blocked_hop_in_path()` in
 `app/path_utils.py`, `drop_by_blocked_hop()` in `app/services/messages.py`.
+
+## 29. Spam run block
+
+**Problem.** A spammer can find another entry point than the blocked repeaters (section 28), and his made-up start
+can lie close enough to the circle for the geofence and the jump check to keep the message. During a spam run that
+is visible as a burst: many drops by the spam rules, or many messages coming through the circle in a short time.
+
+**What it does.** The same rule as `filter geo run` in the fork's repeater firmware. A run is on while either
+trigger holds:
+- **Fast:** 10 or more messages hidden by a spam rule in the last 10 minutes (`repeated_hop`, `made_up_hops`,
+  `blocked_hop`, `geofence`, and `replay` on the run channels only: people really do repeat "Test" on #mc-radar).
+- **Slow:** 20 or more channel messages through the circle on the run channels in the last 30 minutes, hidden or not.
+
+While it is on, a live message on a run channel that came through the circle (at least one hop whose candidates
+all lie inside) is hidden as `run_block` ("Spam run"; log: `run_block (fast 18 in 10 min, hop 6 c337 inside)`),
+after the geofence. @-mentions and the reply window still get through, and an echo of a stored message is never
+dropped. Differences from the firmware, because RemoteTerm sees things differently:
+- **Counted once per packet** (packet hash): RemoteTerm processes a packet again for every route it arrives by.
+- **Only live messages**: historical decryption neither counts nor hides.
+- **Its own drops** count for slow, never for fast.
+- **In memory only**: after a restart it starts at zero.
+
+Settings → Messaging, "Spam Run Block" (off by default): the two triggers (count 0 = that trigger off, otherwise
+3 – 100; fast window 1 – 60 min, slow window 1 – 120 min) and the run channels (Public by default). Next to it,
+"Spam run since 23:47" while a run is on (`GET /api/settings/spam-run`, polled every 30 s), so missing messages
+on Public can be explained. Home Assistant: a binary sensor "Spam run" on the radio device and a "Spam Run
+Hidden" count per tracked channel.
+
+**Settings.** `geofence_run_enabled`, `geofence_run_fast_count` / `_minutes`, `geofence_run_slow_count` /
+`_minutes`, `geofence_run_channels` (fork migration 16). Code: `app/services/run_block.py` (no database access),
+`drop_by_run_block()` and `_start_live_ingest()` in `app/services/messages.py`, `hop_through_circle()` in
+`app/services/geofence.py`.
 
 ## Suggested upstream issues
 
