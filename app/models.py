@@ -884,6 +884,45 @@ class FilterGeoJumpState(BaseModel):
     )
 
 
+class FilterRunTrigger(BaseModel):
+    """One trigger of `filter geo run`: `fast 10/10m now 18`."""
+
+    count: int = Field(description="Threshold")
+    minutes: int = Field(description="Window")
+    now: int = Field(description="Count in the window now")
+    now_capped: bool = Field(default=False, description="Sent as `100+`: at least this many")
+
+
+class FilterGeoRunState(BaseModel):
+    """Spam run block from `filter geo run` (fork firmware after v1.19.0.11)."""
+
+    enabled: bool
+    state: str = Field(description="off, idle, inactive (geofence off or no list) or active")
+    active_minutes: int | None = Field(
+        default=None, description="How long the current run has been on (sent as 12m or 2h)"
+    )
+    fast: FilterRunTrigger | None = Field(default=None, description="None when switched off")
+    slow: FilterRunTrigger | None = Field(default=None, description="None when switched off")
+    dropped: int | None = Field(
+        default=None, description="Hidden by the run block; not part of the geofence's count"
+    )
+    runs: int | None = None
+    channels: list[str] = Field(default_factory=list)
+    channels_cut: bool = Field(default=False, description="The channel list ended in ` +`")
+
+
+class FilterPathCount(BaseModel):
+    hash: str
+    count: int
+
+
+class FilterPathStats(BaseModel):
+    """Blocked path prefixes from `filter stats path` (DMC): drops per prefix."""
+
+    total: int
+    prefixes: list[FilterPathCount] = Field(default_factory=list)
+
+
 class FilterLoopState(BaseModel):
     """Loop check from `filter stats loop` (DMC since 18 Dec 2026; earlier fork firmware)."""
 
@@ -953,6 +992,12 @@ class RepeaterFilterResponse(BaseModel):
     geo: FilterGeoState | None = Field(default=None, description="From `filter geo`")
     geo_jump: FilterGeoJumpState | None = Field(
         default=None, description="None on firmware without the rule"
+    )
+    geo_run: FilterGeoRunState | None = Field(
+        default=None, description="From `filter geo run`; None on firmware without the rule"
+    )
+    path_block: FilterPathStats | None = Field(
+        default=None, description="From `filter stats path`; None when nothing is blocked"
     )
     loop: FilterLoopState | None = Field(
         default=None, description="From `filter stats loop`; None without a loop check"

@@ -332,8 +332,9 @@ the fork's firmware and the loop check (with its drops per packet type) wherever
 
 - Fetched over the mesh like the other panes, with a fixed set of read-only `filter` commands (admin login).
   `filter` goes first; on other firmware the pane stops there and says so, so other repeaters cost one request.
-- Load All fetches the basic set (8 commands: `filter`, `filter stats air`, `filter stats hops`, `filter geo`,
-  `filter geo jump`, `filter stats loop`, `filter stats forged`, `filter stats air gate`); the "Packet Filter details" sub-section (own
+- Load All fetches the basic set (10 commands: `filter`, `filter stats air`, `filter stats hops`, `filter geo`,
+  `filter geo jump`, `filter stats loop`, `filter stats forged`, `filter stats air gate`, `filter geo run`,
+  `filter stats path`); the "Packet Filter details" sub-section (own
   refresh icon, like Advert Intervals) fetches limits, per-rule breakdowns, the geofence statistics and the airtime
   per neighbour on demand. With a LAN session (section 17) all of these go over Wi-Fi.
 - **Loop check, two reply formats.** The loop check was this fork's until DMC built its own (18 Dec 2026); the fork
@@ -354,10 +355,18 @@ the fork's firmware and the loop check (with its drops per packet type) wherever
   `filter geo jump`, or `jump check off`. These drops are part of the geofence's count, so they have no row of their
   own. Nothing is shown on firmware without the rule.
 - **Rows in the firmware's order.** The rules are listed in the order `Filter::allowPacketForward()` applies them, so
-  a packet stops at the first row that drops it: 1-byte path, Loop, Made-up hops, Airtime gate, Hop limit, Rate
-  limit, Channel, Geofence, Malformed. Two rows are approximate, explained in their tooltip: channel messages and
+  a packet stops at the first row that drops it: 1-byte path, Loop, Blocked path, Made-up hops, Airtime gate, Hop
+  limit, Rate limit, Channel, Geofence, Spam run, Malformed. Two rows are approximate, explained in their tooltip: channel messages and
   group data are rate-limited last, after the channel rules; and the Malformed count also holds channel messages too
   short to be real, which are caught just before the channel rules.
+- **Spam run and blocked path.** "Spam run" (below Geofence) comes from `filter geo run` (fork firmware after
+  v1.19.0.11): its drops, a state badge (`active 12m`, `idle`, `inactive` = the geofence is off or has no list, or
+  Off), both triggers (`18 recognised in 10 min (from 10) · 41 through the area in 30 min (from 20)`, `fast off`,
+  `100+`), the number of runs and the channels (`…` when the list was cut off). Its drops are **not** part of the
+  geofence's count, unlike the jump check. "Blocked path" (below Loop) comes from DMC's `filter stats path`
+  (`C337: 412, 8BF0: 88`): the total and the drops per prefix, named where a known repeater's key starts with it;
+  hidden when the reply is `None`. Both rows are hidden on firmware without the command. `filter geo run <value>`,
+  `filter path add` and `filter path remove` are never sent.
 - Replies are parsed leniently; unmatched replies are shown raw, cut-off replies are flagged, and a missing reply
   shows "no reply" for that row only.
 - There is no total row: under dry run one packet can be counted by several rules.

@@ -862,6 +862,36 @@ export interface FilterGeoJumpState {
   dropped: number | null;
 }
 
+/** One trigger of `filter geo run`; null when switched off */
+export interface FilterRunTrigger {
+  count: number;
+  minutes: number;
+  now: number;
+  /** Sent as `100+` */
+  now_capped: boolean;
+}
+
+/** Spam run block (`filter geo run`, fork firmware after v1.19.0.11) */
+export interface FilterGeoRunState {
+  enabled: boolean;
+  /** off, idle, inactive (geofence off or no list) or active */
+  state: string;
+  active_minutes: number | null;
+  fast: FilterRunTrigger | null;
+  slow: FilterRunTrigger | null;
+  /** Not part of the geofence's count */
+  dropped: number | null;
+  runs: number | null;
+  channels: string[];
+  channels_cut: boolean;
+}
+
+/** Blocked path prefixes (`filter stats path`, DMC) */
+export interface FilterPathStats {
+  total: number;
+  prefixes: { hash: string; count: number }[];
+}
+
 export interface FilterLoopState {
   enabled: boolean | null;
   dropped: number | null;
@@ -929,6 +959,10 @@ export interface RepeaterFilterResponse {
   geo: FilterGeoState | null;
   /** null on firmware without the rule */
   geo_jump?: FilterGeoJumpState | null;
+  /** null on firmware without the rule */
+  geo_run?: FilterGeoRunState | null;
+  /** null when nothing is blocked */
+  path_block?: FilterPathStats | null;
   loop: FilterLoopState | null;
   /** null on firmware without the rule */
   forged?: FilterForgedState | null;

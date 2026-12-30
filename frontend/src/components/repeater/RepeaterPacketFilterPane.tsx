@@ -101,6 +101,49 @@ function RuleRow({
   );
 }
 
+function triggerText(
+  trigger: { count: number; minutes: number; now: number; now_capped: boolean },
+  what: string
+): string {
+  return `${trigger.now}${trigger.now_capped ? '+' : ''} ${what} in ${trigger.minutes} min (from ${trigger.count})`;
+}
+
+/** `filter geo run`: state badge, both triggers, runs and channels. */
+function RunDetail({ run }: { run: NonNullable<RepeaterFilterResponse['geo_run']> }) {
+  if (!run.enabled) return <OnOffBadge on={false} />;
+  const minutes = run.active_minutes;
+  const badge =
+    run.state === 'active'
+      ? `active${minutes != null ? ` ${minutes >= 120 ? `${Math.floor(minutes / 60)}h` : `${minutes}m`}` : ''}`
+      : run.state;
+  const parts: string[] = [
+    run.fast ? triggerText(run.fast, 'recognised') : 'fast off',
+    run.slow ? triggerText(run.slow, 'through the area') : 'slow off',
+  ];
+  if (run.runs != null) parts.push(`${run.runs} ${run.runs === 1 ? 'run' : 'runs'}`);
+  if (run.channels.length > 0) {
+    parts.push(run.channels.join(', ') + (run.channels_cut ? ' …' : ''));
+  }
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5">
+      <span
+        className={cn(
+          'rounded px-1.5 py-0.5 text-[0.625rem] font-medium uppercase tracking-wider',
+          run.state === 'active' ? 'bg-warning/15 text-warning' : 'bg-muted text-muted-foreground'
+        )}
+        title={
+          run.state === 'inactive'
+            ? 'On, but the geofence is off or has no list: it does nothing'
+            : undefined
+        }
+      >
+        {badge}
+      </span>
+      <span>{parts.join(' · ')}</span>
+    </span>
+  );
+}
+
 function ForgedList({
   publicKey,
   contacts,
@@ -339,6 +382,8 @@ export function PacketFilterPane({
   const dryRun = data?.dry_run === true;
   const geo = data?.geo ?? null;
   const geoJump = data?.geo_jump ?? null;
+  const geoRun = data?.geo_run ?? null;
+  const pathBlock = data?.path_block ?? null;
   const loop = data?.loop ?? null;
   const forged = data?.forged ?? null;
   const airGate = data?.air_gate ?? null;
@@ -425,6 +470,19 @@ export function PacketFilterPane({
                       )}
                     </span>
                   }
+                />
+              )}
+              {pathBlock && (
+                <RuleRow
+                  label="Blocked path"
+                  value={count(pathBlock.total)}
+                  detail={joined(
+                    pathBlock.prefixes.map((p) => (
+                      <span key={p.hash}>
+                        <HashLabel hash={p.hash} contacts={contacts} /> {p.count.toLocaleString()}
+                      </span>
+                    ))
+                  )}
                 />
               )}
               {forged && (
@@ -515,6 +573,14 @@ export function PacketFilterPane({
                       )}
                     </span>
                   }
+                />
+              )}
+              {geoRun && (
+                <RuleRow
+                  label="Spam run"
+                  value={geoRun.enabled ? count(geoRun.dropped) : '–'}
+                  title="Its drops are not part of the geofence's count"
+                  detail={<RunDetail run={geoRun} />}
                 />
               )}
               <RuleRow
