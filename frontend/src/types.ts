@@ -328,6 +328,8 @@ export interface ChannelFilteredCounts {
   one_byte?: ChannelMessageCounts;
   repeated_hop?: ChannelMessageCounts;
   made_up_hops?: ChannelMessageCounts;
+  blocked_hop?: ChannelMessageCounts;
+  run_block?: ChannelMessageCounts;
 }
 
 /** A single path that a message took to reach us */
@@ -403,6 +405,8 @@ export interface FilterExplainHop {
   vote: 'in' | 'out' | null;
   /** On the made-up hops list */
   made_up?: boolean;
+  /** Matches a blocked repeater */
+  blocked?: boolean;
 }
 
 export interface FilterExplainRoute {
@@ -429,6 +433,7 @@ export interface FilterExplanation {
   received_at: number;
   summary: string;
   basic: FilterExplainCheck[];
+  blocked?: { listed: string[]; hop_index: number | null; hop: string | null };
   replay: { window_hours: number; earlier_message_id: number | null };
   geofence: {
     active: boolean;
@@ -543,6 +548,18 @@ export interface AppSettings {
   made_up_hops_list?: string[];
   /** How many hops from the start must all be listed (2–8) */
   made_up_hops_run?: number;
+  /** Blocked repeater hashes (2 or 3 bytes); empty = off */
+  blocked_hops_list?: string[];
+  /** Spam run block (like the repeater's `filter geo run`) */
+  geofence_run_enabled?: boolean;
+  /** Fast trigger: spam drops in the fast window (0 = off) */
+  geofence_run_fast_count?: number;
+  geofence_run_fast_minutes?: number;
+  /** Slow trigger: messages through the circle in the slow window (0 = off) */
+  geofence_run_slow_count?: number;
+  geofence_run_slow_minutes?: number;
+  /** Channel keys the run block applies to */
+  geofence_run_channels?: string[];
   map_import_enabled: boolean;
   map_import_radius_km: number;
   map_import_last_at: number | null;
@@ -585,6 +602,13 @@ export interface AppSettingsUpdate {
   made_up_hops_filter?: boolean;
   made_up_hops_list?: string[];
   made_up_hops_run?: number;
+  blocked_hops_list?: string[];
+  geofence_run_enabled?: boolean;
+  geofence_run_fast_count?: number;
+  geofence_run_fast_minutes?: number;
+  geofence_run_slow_count?: number;
+  geofence_run_slow_minutes?: number;
+  geofence_run_channels?: string[];
   map_import_enabled?: boolean;
   map_import_radius_km?: number;
   room_keepalive_minutes?: number;
@@ -838,10 +862,52 @@ export interface FilterGeoJumpState {
   dropped: number | null;
 }
 
+/** One trigger of `filter geo run`; null when switched off */
+export interface FilterRunTrigger {
+  count: number;
+  minutes: number;
+  now: number;
+  /** Sent as `100+` */
+  now_capped: boolean;
+}
+
+/** Spam run block (`filter geo run`, fork firmware after v1.19.0.11) */
+export interface FilterGeoRunState {
+  enabled: boolean;
+  /** off, idle, inactive (geofence off or no list) or active */
+  state: string;
+  active_minutes: number | null;
+  fast: FilterRunTrigger | null;
+  slow: FilterRunTrigger | null;
+  /** Not part of the geofence's count */
+  dropped: number | null;
+  runs: number | null;
+  channels: string[];
+  channels_cut: boolean;
+}
+
+/** Blocked path prefixes (`filter stats path`, DMC) */
+export interface FilterPathStats {
+  total: number;
+  prefixes: { hash: string; count: number }[];
+}
+
 export interface FilterLoopState {
   enabled: boolean | null;
   dropped: number | null;
   top_types: FilterTypeCount[];
+}
+
+/** GET /settings/spam-run: whether the spam run block is on now (in memory, resets on restart). */
+export interface SpamRunStatus {
+  enabled: boolean;
+  active: boolean;
+  /** Unix time the current run started */
+  since: number | null;
+  fast_now: number;
+  slow_now: number;
+  runs: number;
+  dropped: number;
 }
 
 /** Made-up hops rule (`filter stats forged`, DMC 25 Dec 2026). */
@@ -893,6 +959,10 @@ export interface RepeaterFilterResponse {
   geo: FilterGeoState | null;
   /** null on firmware without the rule */
   geo_jump?: FilterGeoJumpState | null;
+  /** null on firmware without the rule */
+  geo_run?: FilterGeoRunState | null;
+  /** null when nothing is blocked */
+  path_block?: FilterPathStats | null;
   loop: FilterLoopState | null;
   /** null on firmware without the rule */
   forged?: FilterForgedState | null;

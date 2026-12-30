@@ -57,6 +57,101 @@ class TestCommandSets:
             assert cmd == field
 
 
+class TestGeoRun:
+    """`filter geo run`: fork firmware after v1.19.0.11 (commit 56e94e3)."""
+
+    def test_off(self):
+        run = rf.parse_geo_run("> Geo: run off")
+        assert run is not None
+        assert (run.enabled, run.state, run.fast, run.dropped) == (False, "off", None, None)
+
+    def test_idle(self):
+        run = rf.parse_geo_run(
+            "Geo: run idle, fast 10/10m now 2, slow 20/30m now 7, dropped 0, runs 0, ch Public"
+        )
+        assert run is not None
+        assert (run.enabled, run.state, run.active_minutes) == (True, "idle", None)
+        assert run.fast is not None and (run.fast.count, run.fast.minutes, run.fast.now) == (
+            10,
+            10,
+            2,
+        )
+        assert run.slow is not None and run.slow.now == 7
+        assert (run.dropped, run.runs, run.channels) == (0, 0, ["Public"])
+
+    def test_active(self):
+        run = rf.parse_geo_run(
+            "Geo: run ACTIVE 12m, fast 10/10m now 18, slow 20/30m now 41, dropped 23, runs 2,"
+            " ch Public,#nl"
+        )
+        assert run is not None
+        assert (run.state, run.active_minutes, run.dropped, run.runs) == ("active", 12, 23, 2)
+        assert run.channels == ["Public", "#nl"]
+
+    def test_active_for_hours(self):
+        run = rf.parse_geo_run("Geo: run ACTIVE 2h, fast 10/10m now 3, slow off, dropped 9")
+        assert run is not None
+        assert run.active_minutes == 120
+        assert run.slow is None
+
+    def test_inactive_with_a_trigger_off_and_100_plus(self):
+        run = rf.parse_geo_run(
+            "Geo: run inactive, fast off, slow 20/30m now 100+, dropped 0, runs 0, ch Public"
+        )
+        assert run is not None
+        assert run.state == "inactive"
+        assert run.fast is None
+        assert run.slow is not None and (run.slow.now, run.slow.now_capped) == (100, True)
+
+    def test_cut_off_channel_list(self):
+        run = rf.parse_geo_run(
+            "Geo: run idle, fast 10/10m now 0, slow 20/30m now 0, dropped 0, runs 0,"
+            " ch Public,#mc-radar,#nl +"
+        )
+        assert run is not None
+        assert run.channels == ["Public", "#mc-radar", "#nl"]
+        assert run.channels_cut is True
+
+    @pytest.mark.parametrize(
+        "reply",
+        [None, "Filter: command error", "filter geo [on|off|update|url|channel|list|jump]"],
+    )
+    def test_firmware_without_the_rule(self, reply):
+        assert rf.parse_geo_run(reply) is None
+
+
+class TestPathStats:
+    def test_two_prefixes(self):
+        stats = rf.parse_path_stats("> C337: 412, 8BF0: 88")
+        assert stats is not None
+        assert stats.total == 500
+        assert [(p.hash, p.count) for p in stats.prefixes] == [("C337", 412), ("8BF0", 88)]
+
+    def test_second_line_is_ignored(self):
+        stats = rf.parse_path_stats("C337: 12\n  first hop only")
+        assert stats is not None and stats.total == 12
+
+    @pytest.mark.parametrize("reply", [None, "None", "> None", "Filter: command error"])
+    def test_nothing_blocked(self, reply):
+        assert rf.parse_path_stats(reply) is None
+
+    def test_in_the_basic_set_and_response(self):
+        assert ("filter geo run", "filter geo run") in rf.FILTER_BASIC_COMMANDS
+        assert ("filter stats path", "filter stats path") in rf.FILTER_BASIC_COMMANDS
+        raw = dict(SHED)
+        raw["filter geo run"] = "Geo: run off"
+        raw["filter stats path"] = "C337: 4"
+        result = rf.build_filter_response(raw)
+        assert result.geo_run is not None and result.geo_run.state == "off"
+        assert result.path_block is not None and result.path_block.total == 4
+
+    @pytest.mark.parametrize(
+        "command", ["filter geo run on", "filter geo run fast 5 10", "filter path add c337"]
+    )
+    def test_changing_commands_are_forbidden(self, command):
+        assert any(command.startswith(p) for p in rf.FORBIDDEN_PREFIXES)
+
+
 class TestGeoJump:
     """`filter geo jump`, fork firmware from v1.19.0.11."""
 
@@ -501,7 +596,7 @@ class TestEndpoints:
 
         sent = [cmd for call in fetch.await_args_list for cmd, _ in call.args[2]]
         assert sent == ["filter"] + [cmd for cmd, _ in rf.FILTER_BASIC_COMMANDS]
-        assert len(sent) == 8
+        assert len(sent) == 10
         assert result.supported is True
         assert result.geo.dropped == 4
         assert result.saved_airtime_ms == 52310

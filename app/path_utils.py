@@ -198,7 +198,7 @@ def repeated_hop_hashes(path_hex: str, hop_count: int | None) -> list[str]:
 MADE_UP_HOPS_LIMIT = 128
 
 
-def normalize_made_up_hops(entries: Iterable[str]) -> list[str]:
+def normalize_made_up_hops(entries: Iterable[str], limit: int = MADE_UP_HOPS_LIMIT) -> list[str]:
     """Clean a made-up hops list: 2- or 3-byte hashes, hex, upper case, no duplicates.
 
     Each entry may itself hold several hashes separated by commas or whitespace,
@@ -215,9 +215,41 @@ def normalize_made_up_hops(entries: Iterable[str]) -> list[str]:
                 raise ValueError(f"Not a 2- or 3-byte hash: {raw!r}")
             if value not in cleaned:
                 cleaned.append(value)
-    if len(cleaned) > MADE_UP_HOPS_LIMIT:
-        raise ValueError(f"At most {MADE_UP_HOPS_LIMIT} hashes, got {len(cleaned)}")
+    if len(cleaned) > limit:
+        raise ValueError(f"At most {limit} hashes, got {len(cleaned)}")
     return cleaned
+
+
+def blocked_hop_in_path(
+    path_hex: str | None, hop_count: int | None, blocked: Iterable[str]
+) -> tuple[int, str] | None:
+    """The first hop that matches a blocked repeater: (1-based index, hop), or None.
+
+    A hop matches an entry on the bytes both have: entry `c337` matches the 2-byte
+    hop `c337` and the 3-byte hop `c337a1`, entry `c337a1` the 2-byte hop `c337`.
+    Never on 1-byte paths: those hashes are shared by too many repeaters.
+    """
+    entries = [b.lower() for b in blocked]
+    if not path_hex or not entries:
+        return None
+    hops = path_hops(path_hex, hop_count)
+    if not hops or len(hops[0]) < 4:
+        return None
+    for index, hop in enumerate(hops, start=1):
+        if hop_matches_blocked(hop, entries):
+            return index, hop
+    return None
+
+
+def hop_matches_blocked(hop: str, blocked: Iterable[str]) -> bool:
+    """A 2- or 3-byte hop against blocked entries, on the bytes both have."""
+    hop = hop.lower()
+    for entry in blocked:
+        entry = entry.lower()
+        width = min(len(hop), len(entry))
+        if width >= 4 and hop[:width] == entry[:width]:
+            return True
+    return False
 
 
 def made_up_hops_start(

@@ -40,10 +40,12 @@ pull requests, each section below is written so it can be used as the body of an
 | 25 | Message box sized by the browser (Safari sidebar creeping while typing) | browsers with `field-sizing` | [→](#25-message-box-sized-by-the-browser) |
 | 26 | Safari: sidebar redrawn after window switches and scrolling | Safari only | [→](#26-safari-sidebar-redrawn-after-window-switches-and-scrolling) |
 | 27 | Made-up hops filter (the repeater's `filter forged` list, applied by RemoteTerm) | off | [→](#27-made-up-hops-filter) |
+| 28 | Blocked repeaters: hide channel messages that came through one of them | off (empty list) | [→](#28-blocked-repeaters) |
+| 29 | Spam run block: during a spam run, hide what comes through the circle | off | [→](#29-spam-run-block) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from sections 9 (restart behaviour),
-10 – 13, 15, 16, 18 – 20 and 22 – 27.
+10 – 13, 15, 16, 18 – 20 and 22 – 29.
 
 ### Fit with upstream's guiding principles
 
@@ -330,8 +332,9 @@ the fork's firmware and the loop check (with its drops per packet type) wherever
 
 - Fetched over the mesh like the other panes, with a fixed set of read-only `filter` commands (admin login).
   `filter` goes first; on other firmware the pane stops there and says so, so other repeaters cost one request.
-- Load All fetches the basic set (8 commands: `filter`, `filter stats air`, `filter stats hops`, `filter geo`,
-  `filter geo jump`, `filter stats loop`, `filter stats forged`, `filter stats air gate`); the "Packet Filter details" sub-section (own
+- Load All fetches the basic set (10 commands: `filter`, `filter stats air`, `filter stats hops`, `filter geo`,
+  `filter geo jump`, `filter stats loop`, `filter stats forged`, `filter stats air gate`, `filter geo run`,
+  `filter stats path`); the "Packet Filter details" sub-section (own
   refresh icon, like Advert Intervals) fetches limits, per-rule breakdowns, the geofence statistics and the airtime
   per neighbour on demand. With a LAN session (section 17) all of these go over Wi-Fi.
 - **Loop check, two reply formats.** The loop check was this fork's until DMC built its own (18 Dec 2026); the fork
@@ -352,10 +355,18 @@ the fork's firmware and the loop check (with its drops per packet type) wherever
   `filter geo jump`, or `jump check off`. These drops are part of the geofence's count, so they have no row of their
   own. Nothing is shown on firmware without the rule.
 - **Rows in the firmware's order.** The rules are listed in the order `Filter::allowPacketForward()` applies them, so
-  a packet stops at the first row that drops it: 1-byte path, Loop, Made-up hops, Airtime gate, Hop limit, Rate
-  limit, Channel, Geofence, Malformed. Two rows are approximate, explained in their tooltip: channel messages and
+  a packet stops at the first row that drops it: 1-byte path, Loop, Blocked path, Made-up hops, Airtime gate, Hop
+  limit, Rate limit, Channel, Geofence, Spam run, Malformed. Two rows are approximate, explained in their tooltip: channel messages and
   group data are rate-limited last, after the channel rules; and the Malformed count also holds channel messages too
   short to be real, which are caught just before the channel rules.
+- **Spam run and blocked path.** "Spam run" (below Geofence) comes from `filter geo run` (fork firmware after
+  v1.19.0.11): its drops, a state badge (`active 12m`, `idle`, `inactive` = the geofence is off or has no list, or
+  Off), both triggers (`18 recognised in 10 min (from 10) · 41 through the area in 30 min (from 20)`, `fast off`,
+  `100+`), the number of runs and the channels (`…` when the list was cut off). Its drops are **not** part of the
+  geofence's count, unlike the jump check. "Blocked path" (below Loop) comes from DMC's `filter stats path`
+  (`C337: 412, 8BF0: 88`): the total and the drops per prefix, named where a known repeater's key starts with it;
+  hidden when the reply is `None`. Both rows are hidden on firmware without the command. `filter geo run <value>`,
+  `filter path add` and `filter path remove` are never sent.
 - Replies are parsed leniently; unmatched replies are shown raw, cut-off replies are flagged, and a missing reply
   shows "no reply" for that row only.
 - There is no total row: under dry run one packet can be counted by several rules.
@@ -565,6 +576,57 @@ message is also a repeater 51 km away), so treating them as locations would swin
 **Settings.** `app_settings.made_up_hops_filter`, `made_up_hops_list` (JSON), `made_up_hops_run` (fork migration 13).
 Code: `made_up_hops_start()` and `normalize_made_up_hops()` in `app/path_utils.py`, the check in
 `services/channel_filters.py`.
+
+## 28. Blocked repeaters
+
+**Problem.** From 29 Dec 23:30 to 30 Dec 15:45, 17 spam messages still got past the geofence and the jump check:
+their made-up start lay close to Amsterdam. 16 of the 17 passed `C337` or `8BF0`, the spammer's real entry point.
+Blocking those on the repeater (`filter path add`) doesn't help the companion, which hears the messages from other
+repeaters too. Over two days (1,063 spam, 1,367 genuine), blocking these two would have left 1 spam message and lost
+31 genuine ones, against 26 / 27 with the geofence, jump and repeated hop alone.
+
+**What it does.** Settings → Messaging, "Blocked repeaters": a list of 2- or 3-byte hashes (at most 32; empty =
+off). On the channels the geofence is on for, a message with a listed hash anywhere in its path is hidden
+(`blocked_hop`, "Blocked repeater", with the hop in the log: `blocked_hop (hop 4 c337)`). A hop matches an entry on
+the bytes both have, so `C337` also matches the 3-byte hop `C337A1`; 1-byte paths are never judged. As with the
+geofence, a message that @-mentions this radio or arrives within the reply window is kept (shared code:
+`geofence_exemption()`), and an echo of a message already stored is never dropped. Checked after the basic filters
+(made-up hops included), before the replay check and the geofence. "Why was this kept?" says so and marks the hop.
+
+**Settings.** `app_settings.blocked_hops_list` (JSON, fork migration 15). Code: `blocked_hop_in_path()` in
+`app/path_utils.py`, `drop_by_blocked_hop()` in `app/services/messages.py`.
+
+## 29. Spam run block
+
+**Problem.** A spammer can find another entry point than the blocked repeaters (section 28), and his made-up start
+can lie close enough to the circle for the geofence and the jump check to keep the message. During a spam run that
+is visible as a burst: many drops by the spam rules, or many messages coming through the circle in a short time.
+
+**What it does.** The same rule as `filter geo run` in the fork's repeater firmware. A run is on while either
+trigger holds:
+- **Fast:** 10 or more messages hidden by a spam rule in the last 10 minutes (`repeated_hop`, `made_up_hops`,
+  `blocked_hop`, `geofence`, and `replay` on the run channels only: people really do repeat "Test" on #mc-radar).
+- **Slow:** 20 or more channel messages through the circle on the run channels in the last 30 minutes, hidden or not.
+
+While it is on, a live message on a run channel that came through the circle (at least one hop whose candidates
+all lie inside) is hidden as `run_block` ("Spam run"; log: `run_block (fast 18 in 10 min, hop 6 c337 inside)`),
+after the geofence. @-mentions and the reply window still get through, and an echo of a stored message is never
+dropped. Differences from the firmware, because RemoteTerm sees things differently:
+- **Counted once per packet** (packet hash): RemoteTerm processes a packet again for every route it arrives by.
+- **Only live messages**: historical decryption neither counts nor hides.
+- **Its own drops** count for slow, never for fast.
+- **In memory only**: after a restart it starts at zero.
+
+Settings → Messaging, "Spam Run Block" (off by default): the two triggers (count 0 = that trigger off, otherwise
+3 – 100; fast window 1 – 60 min, slow window 1 – 120 min) and the run channels (Public by default). Next to it,
+"Spam run since 23:47" while a run is on (`GET /api/settings/spam-run`, polled every 30 s), so missing messages
+on Public can be explained. Home Assistant: a binary sensor "Spam run" on the radio device and a "Spam Run
+Hidden" count per tracked channel.
+
+**Settings.** `geofence_run_enabled`, `geofence_run_fast_count` / `_minutes`, `geofence_run_slow_count` /
+`_minutes`, `geofence_run_channels` (fork migration 16). Code: `app/services/run_block.py` (no database access),
+`drop_by_run_block()` and `_start_live_ingest()` in `app/services/messages.py`, `hop_through_circle()` in
+`app/services/geofence.py`.
 
 ## Suggested upstream issues
 

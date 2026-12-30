@@ -83,8 +83,11 @@ class TestDevicePayload:
 class TestRadioDiscovery:
     def test_produces_discovery_configs(self):
         configs = _radio_discovery_configs("meshcore", "aabbccddeeff1122", "MyRadio")
-        # 1 binary_sensor (connected) + 9 sensors from _RADIO_SENSORS
-        assert len(configs) == 10
+        # 2 binary_sensors (connected, spam run) + 9 sensors from _RADIO_SENSORS
+        assert len(configs) == 11
+        assert "homeassistant/binary_sensor/meshcore_aabbccddeeff/spam_run/config" in [
+            t for t, _ in configs
+        ]
 
         topics = [t for t, _ in configs]
         assert "homeassistant/binary_sensor/meshcore_aabbccddeeff/connected/config" in topics
@@ -106,14 +109,13 @@ class TestRadioDiscovery:
 
     def test_sensor_configs_have_expire_after(self):
         configs = _radio_discovery_configs("mc", "aabbccddeeff", "R")
-        # All sensor configs (skip the binary_sensor at index 0)
-        for _, cfg in configs[1:]:
+        for _, cfg in configs:
             assert cfg["expire_after"] == 120
 
     def test_sensor_configs_have_display_precision(self):
         configs = _radio_discovery_configs("mc", "aabbccddeeff", "R")
-        # All sensor configs (skip the binary_sensor at index 0)
-        for _, cfg in configs[1:]:
+        # All sensor configs (not the binary sensors)
+        for _, cfg in [(t, c) for t, c in configs if "/sensor/" in t]:
             assert "suggested_display_precision" in cfg
             assert isinstance(cfg["suggested_display_precision"], int)
 
@@ -508,6 +510,7 @@ class TestMqttHaHealth:
         assert payload["last_rssi"] == -85
         assert payload["packets_recv"] == 500
         assert payload["packets_sent"] == 250
+        assert payload["spam_run"] is False
 
     @pytest.mark.asyncio
     async def test_on_health_caches_radio_key(self):
@@ -1067,6 +1070,8 @@ class TestChannelStats:
             "one_byte_hidden_total",
             "repeated_hop_hidden_total",
             "made_up_hops_hidden_total",
+            "blocked_hop_hidden_total",
+            "run_block_hidden_total",
             "hidden_total",
             "messages_1h",
             "replay_hidden_1h",
@@ -1127,6 +1132,8 @@ class TestChannelStats:
                 "one_byte_hidden_total": 0,
                 "repeated_hop_hidden_total": 0,
                 "made_up_hops_hidden_total": 0,
+                "blocked_hop_hidden_total": 0,
+                "run_block_hidden_total": 0,
                 "hidden_total": 1,
                 "hidden_1h": 1,
             }

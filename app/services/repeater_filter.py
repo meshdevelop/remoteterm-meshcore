@@ -27,9 +27,13 @@ from app.models import (
     FilterAirNeighbour,
     FilterForgedState,
     FilterGeoJumpState,
+    FilterGeoRunState,
     FilterGeoState,
     FilterHashStats,
     FilterLoopState,
+    FilterPathCount,
+    FilterPathStats,
+    FilterRunTrigger,
     FilterTotals,
     FilterTypeCount,
     RepeaterFilterDetailsResponse,
@@ -53,6 +57,9 @@ FILTER_BASIC_COMMANDS: list[tuple[str, str]] = [
     # stats reply, which doesn't parse, and the row stays hidden.
     ("filter stats forged", "filter stats forged"),
     ("filter stats air gate", "filter stats air gate"),
+    # Fork firmware after v1.19.0.11 (`filter geo run`) and DMC's blocked path prefixes.
+    ("filter geo run", "filter geo run"),
+    ("filter stats path", "filter stats path"),
 ]
 # Fetched only when the user asks for more details.
 FILTER_DETAIL_COMMANDS: list[tuple[str, str]] = [
@@ -84,6 +91,9 @@ FORBIDDEN_PREFIXES: tuple[str, ...] = (
     "filter geo update",
     "filter geo url",
     "filter geo jump ",  # with any value; the bare command reads
+    "filter geo run ",  # with any value; the bare command reads
+    "filter path add",
+    "filter path remove",
     "filter loop on",
     "filter loop off",
     "filter advert clear",
@@ -269,6 +279,62 @@ def parse_geo_jump(reply: str | None) -> FilterGeoJumpState | None:
     return None
 
 
+def _run_trigger(text: str, name: str) -> tuple[bool, FilterRunTrigger | None]:
+    """(found, trigger) for `fast 10/10m now 18` / `fast off`; trigger None when off."""
+    if re.search(rf"\b{name} off\b", text):
+        return True, None
+    if m := re.search(rf"\b{name} (\d+)/(\d+)m now (\d+)(\+)?", text):
+        return True, FilterRunTrigger(
+            count=int(m[1]), minutes=int(m[2]), now=int(m[3]), now_capped=bool(m[4])
+        )
+    return False, None
+
+
+def parse_geo_run(reply: str | None) -> FilterGeoRunState | None:
+    """`Geo: run off`; `Geo: run idle|inactive|ACTIVE 12m, fast 10/10m now 2, slow …, ch Public`.
+
+    Fork firmware after v1.19.0.11. Help text or a command error on older firmware
+    doesn't match, so the row stays hidden.
+    """
+    text = _clean(reply)
+    if text is None:
+        return None
+    if re.match(r"^Geo: run off\s*$", text):
+        return FilterGeoRunState(enabled=False, state="off")
+    m = re.match(r"^Geo: run (idle|inactive|ACTIVE)(?: (\d+)([mh]))?", text)
+    if not m:
+        return None
+    run = FilterGeoRunState(enabled=True, state=m[1].lower())
+    if m[2]:
+        run.active_minutes = int(m[2]) * (60 if m[3] == "h" else 1)
+    _, run.fast = _run_trigger(text, "fast")
+    _, run.slow = _run_trigger(text, "slow")
+    if d := re.search(r"\bdropped (\d+)", text):
+        run.dropped = int(d[1])
+    if r := re.search(r"\bruns (\d+)", text):
+        run.runs = int(r[1])
+    if c := re.search(r"\bch (.*)$", text):
+        channels = c[1].strip()
+        if channels.endswith(" +") or channels == "+":
+            run.channels_cut = True
+            channels = channels[:-1].strip()
+        run.channels = [ch.strip() for ch in channels.split(",") if ch.strip()]
+    return run
+
+
+def parse_path_stats(reply: str | None) -> FilterPathStats | None:
+    """`C337: 412, 8BF0: 88` (DMC `filter stats path`); None for `None` or no match."""
+    text = _clean(reply)
+    if text is None or text == "None":
+        return None
+    first = text.splitlines()[0]
+    pairs = re.findall(r"(?:^|,)\s*([0-9A-Fa-f]{2,6}): (\d+)", first)
+    if not pairs:
+        return None
+    prefixes = [FilterPathCount(hash=h.upper(), count=int(n)) for h, n in pairs]
+    return FilterPathStats(total=sum(p.count for p in prefixes), prefixes=prefixes)
+
+
 def parse_loop(reply: str | None) -> FilterLoopState | None:
     """`filter stats loop`, in DMC's format (since 18 Dec 2026) or the older fork's.
 
@@ -423,6 +489,8 @@ def build_filter_response(raw: dict[str, str | None]) -> RepeaterFilterResponse:
         fork_available=fork_available,
         geo=None if fork_available is False else parse_geo(raw.get("filter geo"), None),
         geo_jump=parse_geo_jump(raw.get("filter geo jump")),
+        geo_run=parse_geo_run(raw.get("filter geo run")),
+        path_block=parse_path_stats(raw.get("filter stats path")),
         loop=parse_loop(raw.get("filter stats loop")),
         forged=parse_forged(raw.get("filter stats forged")),
         air_gate=parse_air_gate(raw.get("filter stats air gate")),

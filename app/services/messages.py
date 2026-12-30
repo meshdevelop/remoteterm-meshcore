@@ -2,6 +2,7 @@ import logging
 import time
 from collections.abc import Callable
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from app.models import Message, MessagePath
@@ -24,10 +25,31 @@ logger = logging.getLogger(__name__)
 channel_filter_reason: ContextVar[str | None] = ContextVar("channel_filter_reason", default=None)
 
 
+@dataclass(frozen=True)
+class _LiveIngest:
+    """A live channel message being ingested: what the spam run block needs to know."""
+
+    key: str  # packet hash (the same for every route a packet arrives by)
+    run_channel: bool
+
+
+# Set while a live (not historical) channel message is ingested; None otherwise.
+_live_ingest: ContextVar[_LiveIngest | None] = ContextVar("_live_ingest", default=None)
+
+
 async def _record_filtered(**kwargs: Any) -> None:
-    """Count a hidden channel message and note the reason for this ingest."""
-    channel_filter_reason.set(kwargs["reason"])
+    """Count a hidden channel message and note the reason for this ingest.
+
+    A live drop by a spam rule also counts for the run block's fast trigger.
+    """
+    from app.services.run_block import FAST_REASONS, run_block
+
+    reason = kwargs["reason"]
+    channel_filter_reason.set(reason)
     await MessageRepository.record_filtered_channel_message(**kwargs)
+    live = _live_ingest.get()
+    if live is not None and (reason in FAST_REASONS or (reason == "replay" and live.run_channel)):
+        run_block.note_hit(kwargs["received_at"], live.key)
 
 
 BroadcastFn = Callable[..., Any]
@@ -377,6 +399,64 @@ async def drop_by_basic_filters(
     return True
 
 
+async def drop_by_blocked_hop(
+    *,
+    conversation_key: str,
+    channel_name: str | None,
+    text: str,
+    sender_timestamp: int | None,
+    path: str | None,
+    path_len: int | None,
+    received_at: int,
+) -> bool:
+    """True when an incoming channel message came through a blocked repeater.
+
+    Only on the channels the geofence is on for. Like the geofence, a message that
+    mentions us or arrives within the reply window is kept, and an echo of a message
+    we already stored is never dropped (its path still gets recorded).
+    """
+    from app.path_utils import blocked_hop_in_path
+    from app.services.channel_filters import channel_filters
+    from app.services.geofence import geofence_exemption
+
+    settings = await AppSettingsRepository.get()
+    if not settings.blocked_hops_list or not path:
+        return False
+    hit = blocked_hop_in_path(path, path_len, settings.blocked_hops_list)
+    if hit is None or not (await channel_filters(conversation_key)).geofence:
+        return False
+    index, hop = hit
+    exempt = await geofence_exemption(conversation_key, text, received_at, settings)
+    if exempt:
+        logger.info(
+            "Blocked repeater: kept message through hop %d %s because %s", index, hop, exempt
+        )
+        return False
+    existing = await MessageRepository.get_by_content(
+        msg_type="CHAN",
+        conversation_key=conversation_key,
+        text=text,
+        sender_timestamp=sender_timestamp,
+    )
+    if existing is not None:
+        return False
+    await _record_filtered(
+        conversation_key=conversation_key,
+        reason="blocked_hop",
+        text=text,
+        sender_timestamp=sender_timestamp,
+        received_at=received_at,
+    )
+    logger.info(
+        'Dropped channel message "%s" for %r: blocked_hop (hop %d %s)',
+        truncate_for_log(text),
+        _format_channel_log_target(channel_name, conversation_key),
+        index,
+        hop,
+    )
+    return True
+
+
 async def drop_by_geofence(
     *,
     conversation_key: str,
@@ -430,6 +510,93 @@ async def drop_by_geofence(
     return True
 
 
+async def drop_by_run_block(
+    *,
+    conversation_key: str,
+    channel_name: str | None,
+    text: str,
+    sender_timestamp: int | None,
+    received_at: int,
+    through: tuple[int, str] | None,
+) -> bool:
+    """True while a spam run is on and this live message came through the circle.
+
+    Only for live messages on the run channels (``through`` is None otherwise). The
+    geofence's exemptions apply, and an echo of a stored message is never dropped.
+    Its own drops don't count for the fast trigger.
+    """
+    from app.services.geofence import geofence_exemption
+    from app.services.run_block import run_block
+
+    if through is None:
+        return False
+    settings = await AppSettingsRepository.get()
+    if not run_block.active(received_at, settings):
+        return False
+    index, hop = through
+    exempt = await geofence_exemption(conversation_key, text, received_at, settings)
+    if exempt:
+        logger.info("Spam run: kept message through hop %d %s because %s", index, hop, exempt)
+        return False
+    existing = await MessageRepository.get_by_content(
+        msg_type="CHAN",
+        conversation_key=conversation_key,
+        text=text,
+        sender_timestamp=sender_timestamp,
+    )
+    if existing is not None:
+        return False
+    fast, slow = run_block.counts(received_at, settings)
+    if settings.geofence_run_fast_count and fast >= settings.geofence_run_fast_count:
+        cause = f"fast {fast} in {settings.geofence_run_fast_minutes} min"
+    else:
+        cause = f"slow {slow} in {settings.geofence_run_slow_minutes} min"
+    await _record_filtered(
+        conversation_key=conversation_key,
+        reason="run_block",
+        text=text,
+        sender_timestamp=sender_timestamp,
+        received_at=received_at,
+    )
+    run_block.note_dropped()
+    logger.info(
+        'Dropped channel message "%s" for %r: run_block (%s, hop %d %s inside)',
+        truncate_for_log(text),
+        _format_channel_log_target(channel_name, conversation_key),
+        cause,
+        index,
+        hop,
+    )
+    return True
+
+
+async def _start_live_ingest(
+    *,
+    conversation_key: str,
+    text: str,
+    sender_timestamp: int | None,
+    received_at: int,
+    path: str | None,
+    path_len: int | None,
+    packet_hash: str | None,
+) -> tuple[_LiveIngest, tuple[int, str] | None]:
+    """Note a live message for the run block: through the circle on a run channel?"""
+    from app.services.geofence import hop_through_circle
+    from app.services.run_block import run_block, run_settings_on
+
+    key = packet_hash or MessageRepository._filtered_hash(text, sender_timestamp)
+    settings = await AppSettingsRepository.get()
+    run_channel = run_settings_on(settings) and conversation_key in {
+        k.upper() for k in settings.geofence_run_channels
+    }
+    through = None
+    if run_channel:
+        through = await hop_through_circle(path, path_len, settings)
+        if through is not None:
+            run_block.note_through(received_at, key)
+    return _LiveIngest(key=key, run_channel=run_channel), through
+
+
 async def create_message_from_decrypted(
     *,
     packet_id: int,
@@ -454,6 +621,67 @@ async def create_message_from_decrypted(
     text = f"{sender}: {message_text}" if sender else message_text
     channel_key_normalized = channel_key.upper()
 
+    # Historical decryption neither counts for the spam run block nor is hidden by it.
+    through: tuple[int, str] | None = None
+    live: _LiveIngest | None = None
+    if realtime:
+        live, through = await _start_live_ingest(
+            conversation_key=channel_key_normalized,
+            text=text,
+            sender_timestamp=timestamp,
+            received_at=received,
+            path=path,
+            path_len=path_len,
+            packet_hash=packet_hash,
+        )
+    live_token = _live_ingest.set(live)
+    try:
+        return await _ingest_channel_message(
+            packet_id=packet_id,
+            channel_key_normalized=channel_key_normalized,
+            sender=sender,
+            message_text=message_text,
+            text=text,
+            timestamp=timestamp,
+            received=received,
+            path=path,
+            path_len=path_len,
+            rssi=rssi,
+            snr=snr,
+            channel_name=channel_name,
+            realtime=realtime,
+            broadcast_fn=broadcast_fn,
+            packet_hash=packet_hash,
+            transport_code=transport_code,
+            region=region,
+            through=through if live is not None and live.run_channel else None,
+        )
+    finally:
+        _live_ingest.reset(live_token)
+
+
+async def _ingest_channel_message(
+    *,
+    packet_id: int,
+    channel_key_normalized: str,
+    sender: str | None,
+    message_text: str,
+    text: str,
+    timestamp: int,
+    received: int,
+    path: str | None,
+    path_len: int | None,
+    rssi: int | None,
+    snr: float | None,
+    channel_name: str | None,
+    realtime: bool,
+    broadcast_fn: BroadcastFn,
+    packet_hash: str | None,
+    transport_code: int | None,
+    region: str | None,
+    through: tuple[int, str] | None,
+) -> int | None:
+
     resolved_sender_key: str | None = None
     if sender:
         candidates = await ContactRepository.get_by_name(sender)
@@ -469,6 +697,17 @@ async def create_message_from_decrypted(
         received_at=received,
         path=path,
         path_len=path_len,
+    ):
+        return None
+
+    if await drop_by_blocked_hop(
+        conversation_key=channel_key_normalized,
+        channel_name=channel_name,
+        text=text,
+        sender_timestamp=timestamp,
+        path=path,
+        path_len=path_len,
+        received_at=received,
     ):
         return None
 
@@ -496,6 +735,16 @@ async def create_message_from_decrypted(
     ):
         # Not stored, broadcast, pushed or fanned out. The raw packet stays in
         # the packet feed (undecrypted); historical decryption filters it again.
+        return None
+
+    if await drop_by_run_block(
+        conversation_key=channel_key_normalized,
+        channel_name=channel_name,
+        text=text,
+        sender_timestamp=timestamp,
+        received_at=received,
+        through=through,
+    ):
         return None
 
     msg_id = await MessageRepository.create(

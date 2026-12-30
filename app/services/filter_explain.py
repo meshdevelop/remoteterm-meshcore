@@ -12,7 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.models import Message
-from app.path_utils import path_hops
+from app.path_utils import blocked_hop_in_path, hop_matches_blocked, path_hops
 from app.repository import AppSettingsRepository, ChannelRepository, MessageRepository
 from app.services.channel_filters import basic_filter_checks, resolve_channel_filters
 from app.services.geofence import (
@@ -28,6 +28,8 @@ FILTER_LABELS = {
     "one_byte": "1-byte path",
     "repeated_hop": "Repeated hop",
     "made_up_hops": "Made-up hops",
+    "blocked_hop": "Blocked repeater",
+    "run_block": "Spam run",
     "age": "Too old/new",
     "replay": "Replayed",
     "geofence": "Geofence",
@@ -54,6 +56,9 @@ class ExplainHop(BaseModel):
     vote: Literal["in", "out"] | None = None
     made_up: bool = Field(
         default=False, description="On the made-up hops list (made_up_hops_list setting)"
+    )
+    blocked: bool = Field(
+        default=False, description="Matches a blocked repeater (blocked_hops_list setting)"
     )
 
 
@@ -105,6 +110,14 @@ class ExplainExemptions(BaseModel):
     within_reply_window: bool
 
 
+class ExplainBlocked(BaseModel):
+    """Blocked repeaters: the first route's first hop that matches the list."""
+
+    listed: list[str] = Field(default_factory=list, description="The blocked_hops_list setting")
+    hop_index: int | None = Field(default=None, description="1-based")
+    hop: str | None = None
+
+
 class ExplainReplay(BaseModel):
     window_hours: int
     earlier_message_id: int | None
@@ -117,6 +130,7 @@ class FilterExplanation(BaseModel):
     received_at: int
     summary: str
     basic: list[ExplainCheck]
+    blocked: ExplainBlocked = Field(default_factory=ExplainBlocked)
     replay: ExplainReplay
     geofence: ExplainGeofence
     exemptions: ExplainExemptions
@@ -173,6 +187,17 @@ async def explain_channel_message(message_id: int) -> FilterExplanation | None:
         )
     replay = ExplainReplay(window_hours=filters.replay_hours, earlier_message_id=earlier)
 
+    blocked_hit = (
+        blocked_hop_in_path(first.path, first.path_len, settings.blocked_hops_list)
+        if first
+        else None
+    )
+    blocked = ExplainBlocked(
+        listed=settings.blocked_hops_list,
+        hop_index=blocked_hit[0] if blocked_hit else None,
+        hop=blocked_hit[1].upper() if blocked_hit else None,
+    )
+
     geofence = ExplainGeofence(
         active=geofence_active(settings),
         on_for_channel=filters.geofence,
@@ -206,8 +231,9 @@ async def explain_channel_message(message_id: int) -> FilterExplanation | None:
         channel_name=channel.name if channel else message.conversation_key,
         text=message.text,
         received_at=message.received_at,
-        summary=_summary(message, basic, replay, geofence, exemptions, routes),
+        summary=_summary(message, basic, replay, geofence, exemptions, routes, blocked),
         basic=basic,
+        blocked=blocked,
         replay=replay,
         geofence=geofence,
         exemptions=exemptions,
@@ -236,6 +262,7 @@ async def _explain_route(
 
     counts = Counter(hops)
     listed = {h.lower() for h in settings.made_up_hops_list}
+    one_byte = len(hops[0]) < 4
     seen: set[str] = set()
     explained: list[ExplainHop] = []
     for i, hop in enumerate(hops):
@@ -265,6 +292,7 @@ async def _explain_route(
                 candidates=candidates,
                 repeated=repeated,
                 made_up=hop in listed,
+                blocked=not one_byte and hop_matches_blocked(hop, settings.blocked_hops_list),
             )
         )
 
@@ -306,6 +334,7 @@ def _summary(
     geofence: ExplainGeofence,
     exemptions: ExplainExemptions,
     routes: list[ExplainRoute],
+    blocked: ExplainBlocked | None = None,
 ) -> str:
     """One line: what the filters would do with this message now, in ingest order."""
     if message.outgoing:
@@ -313,6 +342,17 @@ def _summary(
     for check in basic:
         if check.enabled and check.hit:
             return f"Would now be hidden: {check.label.lower()} ({check.detail})."
+    if blocked and blocked.hop_index is not None and geofence.on_for_channel:
+        where = f"hop {blocked.hop_index} {blocked.hop}"
+        if exemptions.mentioned:
+            return f"Blocked repeater ({where}), but kept because it mentions this radio."
+        if exemptions.within_reply_window:
+            return (
+                f"Blocked repeater ({where}), but kept: received "
+                f"{exemptions.minutes_since_own_post:g} min after our own post "
+                f"(reply window {exemptions.reply_window_minutes} min)."
+            )
+        return f"Would now be hidden: blocked repeater ({where})."
     if replay.earlier_message_id is not None:
         return f"Would now be hidden: replay of message #{replay.earlier_message_id}."
     if not routes:

@@ -48,6 +48,7 @@ import type {
   RepeaterFilterResponse,
   RepeaterFilterDetailsResponse,
   RepeaterFilterForgedListResponse,
+  SpamRunStatus,
   RepeaterRegionsResponse,
   RepeaterStatusResponse,
   TelemetryHistoryEntry,
@@ -248,6 +249,7 @@ export const api = {
 
   // Channels
   getChannels: () => fetchJson<Channel[]>('/channels'),
+  getSpamRunStatus: () => fetchJson<SpamRunStatus>('/settings/spam-run'),
   createChannel: (name: string, key?: string) =>
     fetchJson<Channel>('/channels', {
       method: 'POST',

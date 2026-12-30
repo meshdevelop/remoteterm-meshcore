@@ -185,6 +185,74 @@ describe('PacketFilterPane', () => {
       );
     });
 
+    it('shows an active spam run and the blocked path prefixes, in firmware order', () => {
+      renderPane({
+        ...withRules,
+        geo_run: {
+          enabled: true,
+          state: 'active',
+          active_minutes: 12,
+          fast: { count: 10, minutes: 10, now: 18, now_capped: false },
+          slow: { count: 20, minutes: 30, now: 41, now_capped: false },
+          dropped: 23,
+          runs: 2,
+          channels: ['Public', '#nl'],
+          channels_cut: false,
+        },
+        path_block: {
+          total: 500,
+          prefixes: [
+            { hash: 'C337', count: 412 },
+            { hash: 'A1B2', count: 88 },
+          ],
+        },
+      });
+      const runRow = row('Spam run');
+      expect(within(runRow).getByText('23')).toBeInTheDocument();
+      expect(within(runRow).getByText('active 12m')).toBeInTheDocument();
+      expect(runRow).toHaveTextContent(
+        '18 recognised in 10 min (from 10) · 41 through the area in 30 min (from 20) · 2 runs · Public, #nl'
+      );
+      const pathRow = row('Blocked path');
+      expect(within(pathRow).getByText('500')).toBeInTheDocument();
+      expect(pathRow).toHaveTextContent('C337 412 · Cornmeister A1B2 88');
+
+      const table = screen.getByRole('table', { name: 'Packet filter drops' });
+      const labels = within(table)
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.querySelector('td')?.textContent);
+      expect(labels.indexOf('Blocked path')).toBe(labels.indexOf('Made-up hops') - 1);
+      expect(labels.indexOf('Spam run')).toBe(labels.indexOf('Geofence') + 1);
+    });
+
+    it('shows a switched-off spam run, a trigger off and 100+', () => {
+      renderPane({
+        ...withRules,
+        geo_run: {
+          enabled: true,
+          state: 'idle',
+          active_minutes: null,
+          fast: null,
+          slow: { count: 20, minutes: 30, now: 100, now_capped: true },
+          dropped: 0,
+          runs: 0,
+          channels: ['Public', '#nl'],
+          channels_cut: true,
+        },
+      });
+      expect(row('Spam run')).toHaveTextContent(
+        'idlefast off · 100+ through the area in 30 min (from 20) · 0 runs · Public, #nl …'
+      );
+    });
+
+    it('hides both rows on firmware without them', () => {
+      renderPane(withRules);
+      const table = screen.getByRole('table', { name: 'Packet filter drops' });
+      expect(within(table).queryByText('Spam run')).not.toBeInTheDocument();
+      expect(within(table).queryByText('Blocked path')).not.toBeInTheDocument();
+    });
+
     it('says when the made-up hops list is empty', () => {
       renderPane({ ...withRules, forged: { active: false, hashes: 0, run: null, dropped: null } });
       expect(within(row('Made-up hops')).getByText('list empty, inactive')).toBeInTheDocument();

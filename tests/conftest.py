@@ -27,6 +27,16 @@ def cleanup_test_db_dir():
 
 
 @pytest.fixture(autouse=True)
+def fresh_run_block():
+    """The spam run block keeps its counts in memory; start every test at zero."""
+    from app.services.run_block import run_block
+
+    run_block.reset()
+    yield
+    run_block.reset()
+
+
+@pytest.fixture(autouse=True)
 def no_send_gap(monkeypatch):
     """Turn off the shared send gap; pacing tests patch it back on."""
     from app.services import message_send

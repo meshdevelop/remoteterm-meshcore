@@ -436,6 +436,8 @@ class ChannelFilteredCounts(BaseModel):
     one_byte: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
     repeated_hop: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
     made_up_hops: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
+    blocked_hop: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
+    run_block: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
 
 
 class ChannelDetail(BaseModel):
@@ -882,6 +884,45 @@ class FilterGeoJumpState(BaseModel):
     )
 
 
+class FilterRunTrigger(BaseModel):
+    """One trigger of `filter geo run`: `fast 10/10m now 18`."""
+
+    count: int = Field(description="Threshold")
+    minutes: int = Field(description="Window")
+    now: int = Field(description="Count in the window now")
+    now_capped: bool = Field(default=False, description="Sent as `100+`: at least this many")
+
+
+class FilterGeoRunState(BaseModel):
+    """Spam run block from `filter geo run` (fork firmware after v1.19.0.11)."""
+
+    enabled: bool
+    state: str = Field(description="off, idle, inactive (geofence off or no list) or active")
+    active_minutes: int | None = Field(
+        default=None, description="How long the current run has been on (sent as 12m or 2h)"
+    )
+    fast: FilterRunTrigger | None = Field(default=None, description="None when switched off")
+    slow: FilterRunTrigger | None = Field(default=None, description="None when switched off")
+    dropped: int | None = Field(
+        default=None, description="Hidden by the run block; not part of the geofence's count"
+    )
+    runs: int | None = None
+    channels: list[str] = Field(default_factory=list)
+    channels_cut: bool = Field(default=False, description="The channel list ended in ` +`")
+
+
+class FilterPathCount(BaseModel):
+    hash: str
+    count: int
+
+
+class FilterPathStats(BaseModel):
+    """Blocked path prefixes from `filter stats path` (DMC): drops per prefix."""
+
+    total: int
+    prefixes: list[FilterPathCount] = Field(default_factory=list)
+
+
 class FilterLoopState(BaseModel):
     """Loop check from `filter stats loop` (DMC since 18 Dec 2026; earlier fork firmware)."""
 
@@ -951,6 +992,12 @@ class RepeaterFilterResponse(BaseModel):
     geo: FilterGeoState | None = Field(default=None, description="From `filter geo`")
     geo_jump: FilterGeoJumpState | None = Field(
         default=None, description="None on firmware without the rule"
+    )
+    geo_run: FilterGeoRunState | None = Field(
+        default=None, description="From `filter geo run`; None on firmware without the rule"
+    )
+    path_block: FilterPathStats | None = Field(
+        default=None, description="From `filter stats path`; None when nothing is blocked"
     )
     loop: FilterLoopState | None = Field(
         default=None, description="From `filter stats loop`; None without a loop check"
@@ -1316,6 +1363,13 @@ MAX_MAP_IMPORT_RADIUS_KM = 2000
 MADE_UP_HOPS_RUN_MIN = 2
 MADE_UP_HOPS_RUN_MAX = 8
 MADE_UP_HOPS_MAX_ENTRIES = 128
+BLOCKED_HOPS_MAX_ENTRIES = 32
+# Spam run block, same limits as the repeater firmware's `filter geo run`.
+# A count of 0 switches that trigger off.
+RUN_COUNT_MIN = 3
+RUN_COUNT_MAX = 100
+RUN_FAST_MINUTES_MAX = 60
+RUN_SLOW_MINUTES_MAX = 120
 MAX_MESSAGE_AGE_LIMIT_MINUTES = 10080
 
 
@@ -1524,6 +1578,33 @@ class AppSettings(BaseModel):
         ge=MADE_UP_HOPS_RUN_MIN,
         le=MADE_UP_HOPS_RUN_MAX,
         description="How many hops from the start must all be on the list",
+    )
+    geofence_run_enabled: bool = Field(
+        default=False,
+        description=(
+            "Spam run block: while a run is on, hide live messages on the run channels that "
+            "came through the circle (like the repeater firmware's `filter geo run`)"
+        ),
+    )
+    geofence_run_fast_count: int = Field(
+        default=10, description="Fast trigger: spam drops in the fast window (0 = off)"
+    )
+    geofence_run_fast_minutes: int = Field(default=10, description="Fast window, minutes")
+    geofence_run_slow_count: int = Field(
+        default=20,
+        description="Slow trigger: messages through the circle in the slow window (0 = off)",
+    )
+    geofence_run_slow_minutes: int = Field(default=30, description="Slow window, minutes")
+    geofence_run_channels: list[str] = Field(
+        default_factory=lambda: ["8B3387E9C5CDEA6AC9E5EDBAA115CD72"],
+        description="Channel keys the run block applies to (default Public)",
+    )
+    blocked_hops_list: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Repeater hashes (2 or 3 bytes, hex); on the channels the geofence is on for, a "
+            "message that came through one of them is hidden. Empty = off"
+        ),
     )
     map_import_enabled: bool = Field(
         default=False,
