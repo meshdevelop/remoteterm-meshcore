@@ -265,6 +265,8 @@ export interface Channel {
   filter_malformed?: boolean | null;
   filter_one_byte?: boolean | null;
   filter_repeated_hop?: boolean | null;
+  /** Log every arrival of a stored message: null = global default */
+  log_repeats?: boolean | null;
 }
 
 export interface ChannelFilters {
@@ -274,6 +276,8 @@ export interface ChannelFilters {
   malformed: boolean | null;
   one_byte: boolean | null;
   repeated_hop: boolean | null;
+  /** Log every arrival of a stored message: null = global default; left unchanged when omitted */
+  log_repeats?: boolean | null;
 }
 
 export interface ChannelMessageCounts {
@@ -542,6 +546,8 @@ export interface AppSettings {
   malformed_filter: boolean;
   one_byte_filter: boolean;
   repeated_hop_filter: boolean;
+  /** Log every arrival of a stored channel message (service log); per channel overridable */
+  log_channel_repeats?: boolean;
   /** On geofenced channels: hide messages whose path starts with listed hops */
   made_up_hops_filter?: boolean;
   /** 2- or 3-byte repeater hashes, hex upper case */
@@ -599,6 +605,7 @@ export interface AppSettingsUpdate {
   malformed_filter?: boolean;
   one_byte_filter?: boolean;
   repeated_hop_filter?: boolean;
+  log_channel_repeats?: boolean;
   made_up_hops_filter?: boolean;
   made_up_hops_list?: string[];
   made_up_hops_run?: number;

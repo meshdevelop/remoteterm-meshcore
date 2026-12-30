@@ -29,6 +29,9 @@ class ChannelFilters:
     made_up_hops: bool = False
     made_up_list: tuple[str, ...] = ()
     made_up_run: int = 3
+    # Not a filter: log every arrival of a stored message (channels.log_repeats or
+    # the global log_channel_repeats).
+    log_repeats: bool = False
 
 
 def resolve_channel_filters(settings: AppSettings, channel: Channel | None) -> ChannelFilters:
@@ -42,6 +45,7 @@ def resolve_channel_filters(settings: AppSettings, channel: Channel | None) -> C
             repeated_hop=bool(settings.repeated_hop_filter),
             made_up_list=tuple(settings.made_up_hops_list),
             made_up_run=settings.made_up_hops_run,
+            log_repeats=bool(settings.log_channel_repeats),
         )
     return ChannelFilters(
         geofence=channel.filter_geofence,
@@ -75,6 +79,11 @@ def resolve_channel_filters(settings: AppSettings, channel: Channel | None) -> C
         ),
         made_up_list=tuple(settings.made_up_hops_list),
         made_up_run=settings.made_up_hops_run,
+        log_repeats=(
+            bool(settings.log_channel_repeats)
+            if channel.log_repeats is None
+            else channel.log_repeats
+        ),
     )
 
 

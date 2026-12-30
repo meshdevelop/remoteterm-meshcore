@@ -75,6 +75,7 @@ class SettingsUpdate(TypedDict, total=False):
     malformed_filter: bool | None
     one_byte_filter: bool | None
     repeated_hop_filter: bool | None
+    log_channel_repeats: bool | None
     made_up_hops_filter: bool | None
     made_up_hops_list: list[str] | None
     made_up_hops_run: int | None
@@ -193,6 +194,7 @@ class AppSettingsRepository:
             malformed_filter=bool(_number_column(row, "malformed_filter", int, 0)),
             one_byte_filter=bool(_number_column(row, "one_byte_filter", int, 0)),
             repeated_hop_filter=bool(_number_column(row, "repeated_hop_filter", int, 0)),
+            log_channel_repeats=bool(_number_column(row, "log_channel_repeats", int, 0)),
             made_up_hops_filter=bool(_number_column(row, "made_up_hops_filter", int, 0)),
             made_up_hops_list=_json_column(row, "made_up_hops_list", []),
             made_up_hops_run=min(

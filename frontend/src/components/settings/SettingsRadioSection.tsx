@@ -217,6 +217,7 @@ export function SettingsRadioSection({
   const [malformedFilter, setMalformedFilter] = useState(false);
   const [oneByteFilter, setOneByteFilter] = useState(false);
   const [repeatedHopFilter, setRepeatedHopFilter] = useState(false);
+  const [logChannelRepeats, setLogChannelRepeats] = useState(false);
   const [madeUpHopsFilter, setMadeUpHopsFilter] = useState(false);
   const [madeUpHopsList, setMadeUpHopsList] = useState('');
   const [blockedHopsList, setBlockedHopsList] = useState('');
@@ -275,6 +276,7 @@ export function SettingsRadioSection({
     setMalformedFilter(appSettings.malformed_filter ?? false);
     setOneByteFilter(appSettings.one_byte_filter ?? false);
     setRepeatedHopFilter(appSettings.repeated_hop_filter ?? false);
+    setLogChannelRepeats(appSettings.log_channel_repeats ?? false);
     setMadeUpHopsFilter(appSettings.made_up_hops_filter ?? false);
     setMadeUpHopsList((appSettings.made_up_hops_list ?? []).join(', '));
     setBlockedHopsList((appSettings.blocked_hops_list ?? []).join(', '));
@@ -545,6 +547,9 @@ export function SettingsRadioSection({
       }
       if (repeatedHopFilter !== (appSettings.repeated_hop_filter ?? false)) {
         update.repeated_hop_filter = repeatedHopFilter;
+      }
+      if (logChannelRepeats !== (appSettings.log_channel_repeats ?? false)) {
+        update.log_channel_repeats = logChannelRepeats;
       }
       if (madeUpHopsFilter !== (appSettings.made_up_hops_filter ?? false)) {
         update.made_up_hops_filter = madeUpHopsFilter;
@@ -1761,6 +1766,27 @@ export function SettingsRadioSection({
               spammer&apos;s made-up start or a replay that kept its original route. This is the
               default for all channels; the filter button in a channel&apos;s header can override
               it.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-start gap-3">
+          <Checkbox
+            id="log-channel-repeats"
+            checked={logChannelRepeats}
+            onCheckedChange={(checked) => setLogChannelRepeats(checked === true)}
+            className="mt-0.5"
+          />
+          <div className="space-y-1">
+            <Label htmlFor="log-channel-repeats">
+              Log Every Arrival of a Stored Channel Message
+            </Label>
+            <p className="text-[0.8125rem] text-muted-foreground">
+              Not a filter. Adds an INFO line to the service log each time a message that was
+              already stored is heard again, with the repeater the copy came from (&quot;Heard
+              again: … via 3DD6 (RAK NL-NTO)&quot;); your own messages heard back say &quot;own
+              channel message&quot;. Every channel log line names that repeater anyway; this adds
+              the repeat arrivals, which are otherwise only added as a path. This is the default for
+              all channels; the filter button in a channel&apos;s header can override it.
             </p>
           </div>
         </div>
