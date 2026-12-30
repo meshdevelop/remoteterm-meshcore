@@ -408,21 +408,31 @@ async def check_channel_geofence(
     if origin is None or not origin.inside:
         return None
 
-    radio_name = _current_radio_name()
-    if radio_name and f"@[{radio_name}]".casefold() in text.casefold():
-        logger.info("Geofence: kept message from inside the circle because it mentions us")
+    exempt = await geofence_exemption(conversation_key, text, received_at, settings)
+    if exempt:
+        logger.info("Geofence: kept message from inside the circle because %s", exempt)
         return None
 
+    return origin
+
+
+async def geofence_exemption(
+    conversation_key: str, text: str, received_at: int, settings: AppSettings
+) -> str | None:
+    """Why a channel message the geofence-type rules would hide is shown anyway, or None.
+
+    Shared by the geofence, the blocked repeaters and the spam run block: a message
+    that @-mentions this radio, or one received within the reply window after our
+    own post on that channel, is kept.
+    """
+    radio_name = _current_radio_name()
+    if radio_name and f"@[{radio_name}]".casefold() in text.casefold():
+        return "it mentions us"
     window = settings.geofence_reply_window_minutes
     if window > 0:
         last_own = await MessageRepository.get_last_outgoing_channel_at(
             conversation_key.upper(), received_at
         )
         if last_own is not None and received_at - last_own <= window * 60:
-            logger.info(
-                "Geofence: kept message from inside the circle, within %d min of our own post",
-                window,
-            )
-            return None
-
-    return origin
+            return f"it came within {window} min of our own post"
+    return None

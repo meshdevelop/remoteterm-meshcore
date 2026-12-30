@@ -436,6 +436,7 @@ class ChannelFilteredCounts(BaseModel):
     one_byte: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
     repeated_hop: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
     made_up_hops: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
+    blocked_hop: ChannelMessageCounts = Field(default_factory=ChannelMessageCounts)
 
 
 class ChannelDetail(BaseModel):
@@ -1316,6 +1317,7 @@ MAX_MAP_IMPORT_RADIUS_KM = 2000
 MADE_UP_HOPS_RUN_MIN = 2
 MADE_UP_HOPS_RUN_MAX = 8
 MADE_UP_HOPS_MAX_ENTRIES = 128
+BLOCKED_HOPS_MAX_ENTRIES = 32
 MAX_MESSAGE_AGE_LIMIT_MINUTES = 10080
 
 
@@ -1524,6 +1526,13 @@ class AppSettings(BaseModel):
         ge=MADE_UP_HOPS_RUN_MIN,
         le=MADE_UP_HOPS_RUN_MAX,
         description="How many hops from the start must all be on the list",
+    )
+    blocked_hops_list: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Repeater hashes (2 or 3 bytes, hex); on the channels the geofence is on for, a "
+            "message that came through one of them is hidden. Empty = off"
+        ),
     )
     map_import_enabled: bool = Field(
         default=False,

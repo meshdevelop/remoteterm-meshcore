@@ -377,6 +377,64 @@ async def drop_by_basic_filters(
     return True
 
 
+async def drop_by_blocked_hop(
+    *,
+    conversation_key: str,
+    channel_name: str | None,
+    text: str,
+    sender_timestamp: int | None,
+    path: str | None,
+    path_len: int | None,
+    received_at: int,
+) -> bool:
+    """True when an incoming channel message came through a blocked repeater.
+
+    Only on the channels the geofence is on for. Like the geofence, a message that
+    mentions us or arrives within the reply window is kept, and an echo of a message
+    we already stored is never dropped (its path still gets recorded).
+    """
+    from app.path_utils import blocked_hop_in_path
+    from app.services.channel_filters import channel_filters
+    from app.services.geofence import geofence_exemption
+
+    settings = await AppSettingsRepository.get()
+    if not settings.blocked_hops_list or not path:
+        return False
+    hit = blocked_hop_in_path(path, path_len, settings.blocked_hops_list)
+    if hit is None or not (await channel_filters(conversation_key)).geofence:
+        return False
+    index, hop = hit
+    exempt = await geofence_exemption(conversation_key, text, received_at, settings)
+    if exempt:
+        logger.info(
+            "Blocked repeater: kept message through hop %d %s because %s", index, hop, exempt
+        )
+        return False
+    existing = await MessageRepository.get_by_content(
+        msg_type="CHAN",
+        conversation_key=conversation_key,
+        text=text,
+        sender_timestamp=sender_timestamp,
+    )
+    if existing is not None:
+        return False
+    await _record_filtered(
+        conversation_key=conversation_key,
+        reason="blocked_hop",
+        text=text,
+        sender_timestamp=sender_timestamp,
+        received_at=received_at,
+    )
+    logger.info(
+        'Dropped channel message "%s" for %r: blocked_hop (hop %d %s)',
+        truncate_for_log(text),
+        _format_channel_log_target(channel_name, conversation_key),
+        index,
+        hop,
+    )
+    return True
+
+
 async def drop_by_geofence(
     *,
     conversation_key: str,
@@ -469,6 +527,17 @@ async def create_message_from_decrypted(
         received_at=received,
         path=path,
         path_len=path_len,
+    ):
+        return None
+
+    if await drop_by_blocked_hop(
+        conversation_key=channel_key_normalized,
+        channel_name=channel_name,
+        text=text,
+        sender_timestamp=timestamp,
+        path=path,
+        path_len=path_len,
+        received_at=received,
     ):
         return None
 

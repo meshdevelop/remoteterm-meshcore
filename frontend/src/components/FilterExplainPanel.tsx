@@ -187,6 +187,7 @@ function HopLine({ hop }: { hop: FilterExplainHop }) {
         ))
       )}
       {hop.made_up && <span className="text-warning"> · on the made-up hops list</span>}
+      {hop.blocked && <span className="text-warning"> · blocked repeater</span>}
       {hop.repeated === 'first' && <span className="text-warning"> · repeated: inside only</span>}
       {hop.repeated === 'later' && <span className="text-warning"> · repeated: ignored</span>}
       {hop.vote && (

@@ -1067,6 +1067,7 @@ class TestChannelStats:
             "one_byte_hidden_total",
             "repeated_hop_hidden_total",
             "made_up_hops_hidden_total",
+            "blocked_hop_hidden_total",
             "hidden_total",
             "messages_1h",
             "replay_hidden_1h",
@@ -1127,6 +1128,7 @@ class TestChannelStats:
                 "one_byte_hidden_total": 0,
                 "repeated_hop_hidden_total": 0,
                 "made_up_hops_hidden_total": 0,
+                "blocked_hop_hidden_total": 0,
                 "hidden_total": 1,
                 "hidden_1h": 1,
             }

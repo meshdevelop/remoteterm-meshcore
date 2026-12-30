@@ -272,6 +272,7 @@ async def get_channel_detail(key: str) -> ChannelDetail:
                     "one_byte",
                     "repeated_hop",
                     "made_up_hops",
+                    "blocked_hop",
                 )
             }
         ),

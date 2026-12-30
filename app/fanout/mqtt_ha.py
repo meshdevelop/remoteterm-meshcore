@@ -590,6 +590,11 @@ _CHANNEL_SENSORS: list[dict[str, Any]] = [
         "name": "Made-up Hops Hidden",
         "state_class": "total_increasing",
     },
+    {
+        "field": "blocked_hop_hidden_total",
+        "name": "Blocked Repeater Hidden",
+        "state_class": "total_increasing",
+    },
     {"field": "hidden_total", "name": "Hidden", "state_class": "total_increasing"},
     {"field": "messages_1h", "name": "Messages Last Hour", "state_class": "measurement"},
     {"field": "replay_hidden_1h", "name": "Replays Hidden Last Hour", "state_class": "measurement"},
@@ -665,6 +670,7 @@ async def _channel_stats_payload(channel_key: str) -> dict[str, int]:
     payload["one_byte_hidden_total"] = filtered.get("one_byte", {}).get("all_time", 0)
     payload["repeated_hop_hidden_total"] = filtered.get("repeated_hop", {}).get("all_time", 0)
     payload["made_up_hops_hidden_total"] = filtered.get("made_up_hops", {}).get("all_time", 0)
+    payload["blocked_hop_hidden_total"] = filtered.get("blocked_hop", {}).get("all_time", 0)
     payload["hidden_total"] = sum(c.get("all_time", 0) for c in filtered.values())
     payload["hidden_1h"] = sum(c.get("last_1h", 0) for c in filtered.values())
     return payload

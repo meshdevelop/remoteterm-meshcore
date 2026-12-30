@@ -36,6 +36,7 @@ _JSON_COLUMNS = frozenset(
         "auto_resend_ignore_repeaters",
         "geofence_channels",
         "made_up_hops_list",
+        "blocked_hops_list",
     }
 )
 _DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
@@ -76,6 +77,7 @@ class SettingsUpdate(TypedDict, total=False):
     made_up_hops_filter: bool | None
     made_up_hops_list: list[str] | None
     made_up_hops_run: int | None
+    blocked_hops_list: list[str] | None
     map_import_enabled: bool | None
     map_import_radius_km: float | None
     map_import_last_at: int | None
@@ -190,6 +192,7 @@ class AppSettingsRepository:
                 max(_number_column(row, "made_up_hops_run", int, 3), MADE_UP_HOPS_RUN_MIN),
                 MADE_UP_HOPS_RUN_MAX,
             ),
+            blocked_hops_list=_json_column(row, "blocked_hops_list", []),
             map_import_enabled=bool(_number_column(row, "map_import_enabled", int, 0)),
             map_import_radius_km=_number_column(row, "map_import_radius_km", float, 300.0),
             map_import_last_at=_number_column(row, "map_import_last_at", int, None),

@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from app.models import (
+    BLOCKED_HOPS_MAX_ENTRIES,
     CONTACT_TYPE_REPEATER,
     MADE_UP_HOPS_RUN_MAX,
     MADE_UP_HOPS_RUN_MIN,
@@ -231,6 +232,10 @@ class AppSettingsUpdate(BaseModel):
     made_up_hops_list: list[str] | None = Field(
         default=None,
         description="2- or 3-byte repeater hashes (hex); also accepts one comma-separated entry",
+    )
+    blocked_hops_list: list[str] | None = Field(
+        default=None,
+        description="Blocked repeater hashes (2 or 3 bytes, hex, at most 32); [] = off",
     )
     made_up_hops_run: int | None = Field(
         default=None,
@@ -524,6 +529,13 @@ async def update_settings(update: AppSettingsUpdate) -> AppSettings:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     if update.made_up_hops_run is not None:
         kwargs["made_up_hops_run"] = update.made_up_hops_run
+    if update.blocked_hops_list is not None:
+        try:
+            kwargs["blocked_hops_list"] = normalize_made_up_hops(
+                update.blocked_hops_list, limit=BLOCKED_HOPS_MAX_ENTRIES
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     if update.map_import_enabled is not None:
         kwargs["map_import_enabled"] = update.map_import_enabled
     if update.map_import_radius_km is not None:

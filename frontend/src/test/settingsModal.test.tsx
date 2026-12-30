@@ -534,6 +534,31 @@ describe('SettingsModal', () => {
     });
   });
 
+  it('saves the blocked repeaters', async () => {
+    const { onSaveAppSettings } = renderModal();
+    openRadioSection();
+
+    fireEvent.change(screen.getByLabelText('Blocked repeaters'), {
+      target: { value: 'c337, 8bf0' },
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    await waitFor(() => {
+      expect(onSaveAppSettings).toHaveBeenCalledWith({ blocked_hops_list: ['C337', '8BF0'] });
+    });
+  });
+
+  it('refuses a blocked repeater that is not a 2- or 3-byte hash', async () => {
+    const { onSaveAppSettings } = renderModal();
+    openRadioSection();
+
+    fireEvent.change(screen.getByLabelText('Blocked repeaters'), { target: { value: 'C3' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save Messaging Settings' })[0]);
+
+    expect(await screen.findByText(/Blocked repeaters must be/)).toBeInTheDocument();
+    expect(onSaveAppSettings).not.toHaveBeenCalled();
+  });
+
   it('refuses a made-up hops list with a bad hash', async () => {
     const { onSaveAppSettings } = renderModal();
     openRadioSection();

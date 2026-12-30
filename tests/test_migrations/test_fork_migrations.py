@@ -14,7 +14,7 @@ from app.migrations import get_version, run_migrations, set_version
 from app.migrations.fork import get_fork_version
 from tests.test_migrations.conftest import LATEST_SCHEMA_VERSION
 
-LATEST_FORK_VERSION = 14
+LATEST_FORK_VERSION = 15
 
 # A column or table from each fork migration, to check the fork schema is complete.
 FORK_SCHEMA = [
@@ -32,6 +32,7 @@ FORK_SCHEMA = [
     ("repeater_lan_settings", None),  # fork 12
     ("app_settings", "made_up_hops_list"),  # fork 13
     ("app_settings", "geofence_jump_km"),  # fork 14
+    ("app_settings", "blocked_hops_list"),  # fork 15
 ]
 # Upstream's 070 – 072.
 UPSTREAM_SCHEMA = [

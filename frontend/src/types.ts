@@ -328,6 +328,7 @@ export interface ChannelFilteredCounts {
   one_byte?: ChannelMessageCounts;
   repeated_hop?: ChannelMessageCounts;
   made_up_hops?: ChannelMessageCounts;
+  blocked_hop?: ChannelMessageCounts;
 }
 
 /** A single path that a message took to reach us */
@@ -403,6 +404,8 @@ export interface FilterExplainHop {
   vote: 'in' | 'out' | null;
   /** On the made-up hops list */
   made_up?: boolean;
+  /** Matches a blocked repeater */
+  blocked?: boolean;
 }
 
 export interface FilterExplainRoute {
@@ -429,6 +432,7 @@ export interface FilterExplanation {
   received_at: number;
   summary: string;
   basic: FilterExplainCheck[];
+  blocked?: { listed: string[]; hop_index: number | null; hop: string | null };
   replay: { window_hours: number; earlier_message_id: number | null };
   geofence: {
     active: boolean;
@@ -543,6 +547,8 @@ export interface AppSettings {
   made_up_hops_list?: string[];
   /** How many hops from the start must all be listed (2–8) */
   made_up_hops_run?: number;
+  /** Blocked repeater hashes (2 or 3 bytes); empty = off */
+  blocked_hops_list?: string[];
   map_import_enabled: boolean;
   map_import_radius_km: number;
   map_import_last_at: number | null;
@@ -585,6 +591,7 @@ export interface AppSettingsUpdate {
   made_up_hops_filter?: boolean;
   made_up_hops_list?: string[];
   made_up_hops_run?: number;
+  blocked_hops_list?: string[];
   map_import_enabled?: boolean;
   map_import_radius_km?: number;
   room_keepalive_minutes?: number;
