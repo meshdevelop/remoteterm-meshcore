@@ -608,6 +608,7 @@ async def _save_queued_channel_message(
         sender_name=sender_name,
         channel_name=channel_name,
         broadcast_fn=broadcast_event if live else partial(broadcast_event, realtime=False),
+        live=live,
     )
 
 
