@@ -285,3 +285,61 @@ async def test_settings_limits(test_db):
     ):
         with pytest.raises((ValidationError, HTTPException)):
             await update_settings(AppSettingsUpdate(**bad))
+
+
+async def _queued(mock_broadcast, text: str, *, key: str = PUBLIC, at: int, hops: int = 30, **kw):
+    """A message over the RX-log limit: from the radio's queue, hop count but no path."""
+    from app.services.messages import create_fallback_channel_message
+
+    return await create_fallback_channel_message(
+        conversation_key=key,
+        message_text=text,
+        sender_timestamp=at,
+        received_at=at,
+        path=None,
+        path_len=hops,
+        txt_type=0,
+        sender_name="Bassie",
+        channel_name="Public",
+        broadcast_fn=mock_broadcast,
+        **kw,
+    )
+
+
+@pytest.mark.asyncio
+async def test_hides_messages_without_a_path_during_a_run(run_on, captured_broadcasts):
+    _, mock_broadcast = captured_broadcasts
+    assert await _queued(mock_broadcast, "before", at=T0 - 60) is not None
+    await _start_run(mock_broadcast)
+    before = run_block.counts(T0 + 9, await AppSettingsRepository.get())
+
+    assert await _queued(mock_broadcast, "during", at=T0 + 5) is None
+    counts = await MessageRepository.get_filtered_channel_counts(PUBLIC)
+    assert counts["run_block"]["all_time"] == 1
+    assert run_block.counts(T0 + 9, await AppSettingsRepository.get()) == before
+
+    # A copy that does have a path, by a route outside the circle, is still shown
+    assert await _send(mock_broadcast, "during", OUTSIDE_PATH, at=T0 + 5) is not None
+    assert await _queued(mock_broadcast, "after", at=T0 + 11 * MINUTE) is not None
+
+
+@pytest.mark.asyncio
+async def test_messages_without_a_path_that_are_kept(run_on, captured_broadcasts):
+    _, mock_broadcast = captured_broadcasts
+    await _start_run(mock_broadcast)
+    assert await _queued(mock_broadcast, "other channel", key=OTHER, at=T0 + 5) is not None
+    assert await _queued(mock_broadcast, "heard directly", at=T0 + 5, hops=0) is not None
+    assert await _queued(mock_broadcast, "backlog", at=T0 + 5, live=False) is not None
+    with patch("app.services.geofence._current_radio_name", return_value="TenBoer"):
+        assert await _queued(mock_broadcast, "hoi @[TenBoer]", at=T0 + 6) is not None
+    await MessageRepository.create(
+        msg_type="CHAN",
+        text="TenBoer: test",
+        conversation_key=PUBLIC,
+        sender_timestamp=T0 + 7,
+        received_at=T0 + 7,
+        outgoing=True,
+    )
+    assert await _queued(mock_broadcast, "answer", at=T0 + 8) is not None
+    await AppSettingsRepository.update(geofence_run_enabled=False)
+    assert await _queued(mock_broadcast, "switched off", at=T0 + 9 * MINUTE) is not None

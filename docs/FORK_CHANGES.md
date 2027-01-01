@@ -612,7 +612,14 @@ trigger holds:
 While it is on, a live message on a run channel that came through the circle (at least one hop whose candidates
 all lie inside) is hidden as `run_block` ("Spam run"; log: `run_block (fast 18 in 10 min, hop 6 c337 inside)`),
 after the geofence. @-mentions and the reply window still get through, and an echo of a stored message is never
-dropped. Differences from the firmware, because RemoteTerm sees things differently:
+dropped.
+
+Messages without a path are hidden too during a run. A packet over 173 bytes (long text, many hops) reaches
+RemoteTerm only through the radio's queue, with a hop count but no hops, so whether it came through the circle can't
+be told (log: `run_block (fast 18 in 10 min, path unknown)`). Not hidden: messages heard directly (0 hops), old or
+startup backlog messages, and the exemptions above. They count for neither trigger.
+
+Differences from the firmware, because RemoteTerm sees things differently:
 - **Counted once per packet** (packet hash): RemoteTerm processes a packet again for every route it arrives by.
 - **Only live messages**: historical decryption neither counts nor hides.
 - **Its own drops** count for slow, never for fast.

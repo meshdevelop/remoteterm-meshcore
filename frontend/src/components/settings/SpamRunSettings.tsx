@@ -117,11 +117,12 @@ export function SpamRunSettings({
         </div>
         <p className="text-[0.8125rem] text-muted-foreground">
           While a spam run is on, hides every new message on the chosen channels that came through
-          the geofence circle (a repeater in its path lies inside), genuine ones too. A run is on
-          while the spam filters hid many messages in a short time (fast), or many messages came
-          through the circle (slow). Same rule as the repeater firmware&apos;s{' '}
-          <code>filter geo run</code>. @-mentions and the reply window still get through. Counts are
-          kept in memory and start at zero after a restart. A count of 0 switches that trigger off.
+          the geofence circle (a repeater in its path lies inside), genuine ones too. Very long
+          messages that arrive without their path are hidden as well. A run is on while the spam
+          filters hid many messages in a short time (fast), or many messages came through the circle
+          (slow). Same rule as the repeater firmware&apos;s <code>filter geo run</code>. @-mentions
+          and the reply window still get through. Counts are kept in memory and start at zero after
+          a restart. A count of 0 switches that trigger off.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Label htmlFor="geofence-run-fast-count" className="text-xs text-muted-foreground">

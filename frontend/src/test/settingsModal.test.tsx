@@ -151,6 +151,7 @@ function renderModal(overrides?: {
   const onClose = overrides?.onClose ?? vi.fn();
   const onSetPrivateKey = overrides?.onSetPrivateKey ?? vi.fn(async () => {});
   const onReboot = overrides?.onReboot ?? vi.fn(async () => {});
+  const onRefreshConfig = vi.fn(async () => {});
   const onDisconnect = overrides?.onDisconnect ?? vi.fn(async () => {});
   const onReconnect = overrides?.onReconnect ?? vi.fn(async () => {});
   const onAdvertise = overrides?.onAdvertise ?? vi.fn(async (_mode: RadioAdvertMode) => {});
@@ -167,6 +168,7 @@ function renderModal(overrides?: {
     onSaveAppSettings,
     onSetPrivateKey,
     onReboot,
+    onRefreshConfig,
     onDisconnect,
     onReconnect,
     onAdvertise,
@@ -200,6 +202,7 @@ function renderModal(overrides?: {
     onClose,
     onSetPrivateKey,
     onReboot,
+    onRefreshConfig,
     onDisconnect,
     onReconnect,
     onAdvertise,
@@ -258,6 +261,43 @@ describe('SettingsModal', () => {
     await waitFor(() => {
       expect(onRefreshAppSettings).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('runs CLI commands on the connected radio and refreshes the config only after a set', async () => {
+    const send = vi
+      .spyOn(api, 'sendRadioCommand')
+      .mockResolvedValueOnce({ command: 'get tx', response: '> 22', sender_timestamp: null })
+      .mockResolvedValueOnce({ command: 'set tx 20', response: 'OK', sender_timestamp: null })
+      .mockRejectedValueOnce(new Error('Radio not connected'));
+    const { onRefreshConfig } = renderModal({ config: { ...baseConfig, cli_supported: true } });
+    openRadioSection();
+    const run = (command: string) => {
+      const input = screen.getByLabelText('Console command');
+      fireEvent.change(input, { target: { value: command } });
+      fireEvent.submit(input.closest('form')!);
+    };
+
+    run('get tx');
+    expect(await screen.findByText('> 22')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('Console command')).toBeEnabled());
+    expect(onRefreshConfig).not.toHaveBeenCalled();
+
+    run('set tx 20');
+    expect(await screen.findByText('OK')).toBeInTheDocument();
+    await waitFor(() => expect(onRefreshConfig).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByLabelText('Console command')).toBeEnabled());
+
+    run('ver');
+    expect(await screen.findByText('(error) Radio not connected')).toBeInTheDocument();
+    expect(send.mock.calls).toEqual([['get tx'], ['set tx 20'], ['ver']]);
+  });
+
+  it('hides the radio console when the firmware has no CLI', () => {
+    renderModal();
+    openRadioSection();
+
+    expect(screen.queryByLabelText('Console command')).not.toBeInTheDocument();
+    expect(screen.getByText(/companion firmware 1\.18 or newer/)).toBeInTheDocument();
   });
 
   it('refreshes app settings in page mode even when open is false', async () => {

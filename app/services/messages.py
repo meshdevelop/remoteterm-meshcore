@@ -588,25 +588,28 @@ async def drop_by_run_block(
     sender_timestamp: int | None,
     received_at: int,
     through: tuple[int, str] | None,
+    path_unknown: bool = False,
 ) -> bool:
     """True while a spam run is on and this live message came through the circle.
 
-    Only for live messages on the run channels (``through`` is None otherwise). The
+    Only for live messages on the run channels (``through`` is None otherwise).
+    ``path_unknown`` is for a message on a run channel that arrived without its path:
+    whether it came through the circle can't be told, so it is hidden too. The
     geofence's exemptions apply, and an echo of a stored message is never dropped.
     Its own drops don't count for the fast trigger.
     """
     from app.services.geofence import geofence_exemption
     from app.services.run_block import run_block
 
-    if through is None:
+    if through is None and not path_unknown:
         return False
     settings = await AppSettingsRepository.get()
     if not run_block.active(received_at, settings):
         return False
-    index, hop = through
+    route = f"hop {through[0]} {through[1]}" if through else "path unknown"
     exempt = await geofence_exemption(conversation_key, text, received_at, settings)
     if exempt:
-        logger.info("Spam run: kept message through hop %d %s because %s", index, hop, exempt)
+        logger.info("Spam run: kept message (%s) because %s", route, exempt)
         return False
     existing = await MessageRepository.get_by_content(
         msg_type="CHAN",
@@ -630,12 +633,11 @@ async def drop_by_run_block(
     )
     run_block.note_dropped()
     logger.info(
-        'Dropped channel message "%s" for %r: run_block (%s, hop %d %s inside)%s',
+        'Dropped channel message "%s" for %r: run_block (%s, %s)%s',
         truncate_for_log(text),
         _format_channel_log_target(channel_name, conversation_key),
         cause,
-        index,
-        hop,
+        f"{route} inside" if through else route,
         _via(),
     )
     return True
@@ -974,8 +976,13 @@ async def create_fallback_channel_message(
     sender_name: str | None,
     channel_name: str | None,
     broadcast_fn: BroadcastFn,
+    live: bool = True,
 ) -> Message | None:
-    """Store and broadcast a CHANNEL_MSG_RECV fallback channel message."""
+    """Store and broadcast a CHANNEL_MSG_RECV fallback channel message.
+
+    ``live`` is False for an old or startup backlog message, which the spam run
+    block leaves alone.
+    """
     conversation_key_normalized = conversation_key.upper()
     text = f"{sender_name}: {message_text}" if sender_name else message_text
 
@@ -1008,8 +1015,9 @@ async def create_fallback_channel_message(
         # The companion can hand out its message history again (meshcomod keeps a
         # per-client history ring; a new TCP connection slot starts from the oldest
         # entry). Without a path the geofence can't judge such a copy, so a message
-        # a filter already hid must not come back this way.
-        logger.warning(
+        # a filter already hid must not come back this way. Debug level: the radio
+        # queues a copy of every message on a loaded channel, so this is routine.
+        logger.debug(
             "Skipped fallback channel message for %r: it was already hidden by a filter",
             _format_channel_log_target(channel_name, conversation_key_normalized),
         )
@@ -1063,6 +1071,21 @@ async def create_fallback_channel_message(
     ):
         return None
 
+    # A packet too long for the RX log (long text, many hops) arrives only here, with
+    # a hop count but no hops. 0 hops: heard from the sender, so not through the circle.
+    if live and path is None and path_len != 0:
+        run_channels = (await AppSettingsRepository.get()).geofence_run_channels
+        if await drop_by_run_block(
+            conversation_key=conversation_key_normalized,
+            channel_name=channel_name,
+            text=text,
+            sender_timestamp=sender_timestamp,
+            received_at=received_at,
+            through=None,
+            path_unknown=conversation_key_normalized in {k.upper() for k in run_channels},
+        ):
+            return None
+
     msg_id = await MessageRepository.create(
         msg_type="CHAN",
         text=text,
@@ -1076,6 +1099,10 @@ async def create_fallback_channel_message(
         sender_key=resolved_sender_key,
     )
     if msg_id is None:
+        if path is None:
+            # The RX log already counted this reception; counting the queued copy
+            # too would add a false echo to our own messages.
+            return None
         await handle_duplicate_message(
             packet_id=None,
             msg_type="CHAN",

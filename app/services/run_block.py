@@ -11,7 +11,9 @@ while one of these is true:
 
 While it is on, a live message on a run channel that came through the circle (at
 least one hop whose candidates all lie inside) is hidden as ``run_block``, unless
-it mentions this radio or arrives within the reply window.
+it mentions this radio or arrives within the reply window. A live message that came
+from the radio's queue without its path (too long for the RX log) can't be judged, so
+it is hidden as well, unless it was heard directly (0 hops). It counts for neither trigger.
 
 Counted once per packet: RemoteTerm processes a packet again for every route it
 arrives by, so the times are keyed by the packet hash. Only live messages count;

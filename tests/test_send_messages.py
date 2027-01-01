@@ -954,7 +954,7 @@ class TestOutgoingChannelBroadcast:
 
         assert mc.commands.set_channel.await_count == 2
         assert mc.commands.send_chan_msg.await_count == 2
-        assert radio_manager.get_cached_channel_slot(chan_key) is None
+        assert radio_manager.get_cached_channel_slot(chan_key) == 0
 
     @pytest.mark.asyncio
     async def test_send_channel_msg_force_reconfigure_env_disables_reuse(self, test_db):
@@ -978,7 +978,7 @@ class TestOutgoingChannelBroadcast:
             )
 
         assert mc.commands.set_channel.await_count == 2
-        assert radio_manager.get_cached_channel_slot(chan_key) is None
+        assert radio_manager.get_cached_channel_slot(chan_key) == 0
 
     @pytest.mark.asyncio
     async def test_send_channel_msg_error_invalidates_cached_slot(self, test_db):

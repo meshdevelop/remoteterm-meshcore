@@ -1,3 +1,20 @@
+## [3.33.1] - 2026-12-31
+
+* Misc: Security update for a frontend development dependency: minimatch. It is only used to check the source code, so the published app is not affected
+
+## [3.33.0] - 2026-12-30
+
+* Feature: The API response for repeater and room logins has a new `is_admin` field that says whether you have admin rights there. It is null when the login was not confirmed (#35)
+* Misc: Security updates for frontend development dependencies: js-yaml and minimatch
+* Thanks to @thebino for suggesting #35 and finding where the information was dropped.
+
+## [3.32.0] - 2026-12-30
+
+* Feature: Settings → Radio has a CLI console for the radio RemoteTerm is connected to. Use it for settings the page does not show, such as duty cycle, RX gain, GPS and screen options. Needs companion firmware 1.18 or newer (#34)
+* Bugfix: Long channel messages (about 140 characters or more, including the sender name) no longer go missing. RemoteTerm now keeps your channels loaded on the radio, favorites first, up to the number of slots the radio has (#33)
+
+Thanks to @Catoblepa80 for reporting #33 and tracking down its cause, and to @victordk for suggesting #34.
+
 ## [3.31.2] - 2026-12-23
 
 * Bugfix: Emoji reactions to people you have blocked are now hidden, along with their messages. Reactions that do not say who they are for still show

@@ -178,6 +178,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ hop_hash_bytes: hopHashBytes, hops }),
     }),
+  sendRadioCommand: (command: string) =>
+    fetchJson<CommandResponse>('/radio/command', {
+      method: 'POST',
+      body: JSON.stringify({ command }),
+    }),
   rebootRadio: () =>
     fetchJson<{ status: string; message: string }>('/radio/reboot', {
       method: 'POST',
