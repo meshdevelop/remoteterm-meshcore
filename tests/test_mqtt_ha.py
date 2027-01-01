@@ -325,7 +325,7 @@ class TestLppGpsHandling:
             }
         )
         assert payload["battery_volts"] == 4.1
-        assert payload["noise_floor_dbm"] is None
+        assert "noise_floor_dbm" not in payload  # fork: absent fields stay out
         assert payload["lpp_voltage_ch1"] == 4.03
 
     def test_extract_gps_reading(self):

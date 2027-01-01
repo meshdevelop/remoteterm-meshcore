@@ -43,10 +43,11 @@ pull requests, each section below is written so it can be used as the body of an
 | 28 | Blocked repeaters: hide channel messages that came through one of them | off (empty list) | [→](#28-blocked-repeaters) |
 | 29 | Spam run block: during a spam run, hide what comes through the circle | off | [→](#29-spam-run-block) |
 | 30 | Service log names the repeater each channel message came from; optional line per repeat arrival | `via` always, repeats off | [→](#30-which-repeater-a-channel-message-came-from) |
+| 31 | Home Assistant: repeater telemetry in parts (LAN status without LPP, LPP fetch without status) | always | [→](#31-home-assistant-repeater-telemetry-in-parts) |
 
 All filters only affect **incoming channel messages**. Direct messages and outgoing sends are never filtered.
 With all settings at their defaults the fork behaves like upstream, apart from sections 9 (restart behaviour),
-10 – 13, 15, 16, 18 – 20 and 22 – 30.
+10 – 13, 15, 16, 18 – 20 and 22 – 31.
 
 ### Fit with upstream's guiding principles
 
@@ -663,6 +664,29 @@ repeater handed each copy to the companion: the last hop of its path.
 `POST /channels/{key}/filters` leaves it unchanged when `log_repeats` isn't sent). Code: `describe_last_hop()` and
 `_log_repeat_arrival()` in `app/services/messages.py` (the `via` text is set per ingest in the `_log_via`
 ContextVar).
+
+## 31. Home Assistant: repeater telemetry in parts
+
+**Problem.** A repeater's sensors in the Home Assistant MQTT integration all read one state topic. A status read
+over a LAN session (§ LAN access) has no LPP sensors, so its message had no `lpp_…` keys: Home Assistant logged a
+template warning per LPP sensor ("'dict object' has no attribute 'lpp_voltage_ch1'"), and the stored snapshot had no
+LPP sensors either, so the next discovery (a restart) cleared their retained configs and removed the entities until
+the hourly collection brought them back. The LPP refresh button, always over LoRa, sent nothing at all.
+
+**What it does.**
+- Every repeater status and LPP sensor (contacts' LPP sensors too) gets the template
+  `{% if 'lpp_voltage_ch1' in value_json %}{{ value_json.lpp_voltage_ch1 }}{% endif %}`: a message without the key
+  renders empty, which Home Assistant ignores for a numeric sensor, so the entity keeps its value, without a warning.
+- The repeater payload only holds the status fields the snapshot has (no `null` for missing ones).
+- The LPP refresh button sends an LPP-only message for a tracked repeater (scalar sensors; GPS left out, as when
+  collecting). It isn't stored in the telemetry history, whose graphs show status reads.
+- Discovery takes a repeater's LPP sensors from the newest snapshot that has them
+  (`RepeaterTelemetryRepository.get_latest_with_lpp`) when the newest snapshot has none, and replays their last
+  values with the newest status.
+
+Code: `_value_template()`, `_repeater_telemetry_payload()` and `_publish_discovery()` in `app/fanout/mqtt_ha.py`;
+`repeater_lpp_telemetry` in `app/routers/repeaters.py`. Every message on the topic also resets the 10-hour
+`expire_after` of all its sensors, the ignored ones included.
 
 ## Suggested upstream issues
 

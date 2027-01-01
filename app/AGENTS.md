@@ -298,7 +298,7 @@ In session mode the middleware lets through the page shell (everything outside `
 - `POST /contacts/{public_key}/repeater/lan/connect` — over LoRa `get link.status`; if the portal does not already answer on that IP, `start webconfig` over LoRa (retried once after 3 s on `still stopping`); then `GET http://<ip>/api/status` must show this repeater's `node_id` before `POST /api/login` with the admin password (the last confirmed login's, in memory, or the saved one). Failure is `connected: false` + `detail`, not an HTTP error; 409 while switched off
 - `POST /contacts/{public_key}/repeater/lan/disconnect` — portal logout, then `stop webconfig` over LoRa (also when the portal was already running). Sessions also close after 20 min unused
 - `POST /contacts/{public_key}/repeater/status` — with a LAN session from `stats-core` / `stats-radio` / `stats-packets` (`parse_lan_status`; `flood_dups`/`direct_dups` None, no LPP sensors); otherwise, or on any parse failure, the binary request over LoRa. Recorded and sent to fanout the same way
-- `POST /contacts/{public_key}/repeater/lpp-telemetry`
+- `POST /contacts/{public_key}/repeater/lpp-telemetry` — over LoRa; the scalar sensors also go to fanout as an LPP-only telemetry broadcast (not recorded). The HA module's value templates skip a missing key, so such partial messages (and LAN status without LPP) leave the other entities alone; discovery takes LPP sensors from `get_latest_with_lpp` when the newest snapshot has none (fork §31)
 - `POST /contacts/{public_key}/repeater/neighbors`
 - `POST /contacts/{public_key}/repeater/acl`
 - `POST /contacts/{public_key}/repeater/node-info`
