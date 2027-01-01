@@ -265,6 +265,22 @@ class TestParsing:
             ("TXT_MSG", 6),
         ]
 
+    def test_geofence_on_a_prefix_list_build(self):
+        # nRF52, and ESP32 without Wi-Fi (heltec_v4_repeater): no circle, the prefixes are the list
+        geo = rf.parse_geo(
+            "> Geo: on prefix list, list 40, dropped 12 of 80, ch Public",
+            "> Geo stats: active, checked 90, judged 80, dropped 12, list 40",
+        )
+        assert geo is not None
+        assert (geo.enabled, geo.prefix_list, geo.list_size, geo.lat) == (True, True, 40, None)
+        assert (geo.dropped, geo.judged, geo.channels) == (12, 80, "Public")
+
+    def test_full_list_build_is_no_prefix_list(self):
+        geo = rf.parse_geo(
+            "Geo: on 52.37000,4.90000 15km, list 6124 (prefix list 3), dropped 1 of 2, ch *", None
+        )
+        assert geo is not None and geo.prefix_list is False and geo.list_size == 6124
+
     def test_geofence_off_and_loop_without_drops(self):
         geo = rf.parse_geo(
             "Geo: off no circle, list none, dropped 0 of 0, ch *",
@@ -272,6 +288,7 @@ class TestParsing:
         )
         assert (geo.enabled, geo.active, geo.lat, geo.list_size) == (False, False, None, None)
         assert (geo.dropped, geo.judged, geo.channels) == (0, 0, "*")
+        assert geo.prefix_list is False
 
         loop = rf.parse_loop("Loop stats: on, dropped 0")
         assert (loop.enabled, loop.dropped, loop.top_types) == (True, 0, [])
@@ -450,6 +467,22 @@ class TestForgedAndAir:
         state = rf.parse_forged("> Forged: 52 hashes, run 3, dropped 17")
         assert state is not None
         assert (state.active, state.hashes, state.run, state.dropped) == (True, 52, 3, 17)
+
+    def test_forged_stats_with_direct_messages(self):
+        # DMC's `filter forged dm` (30 Dec 2026): a second line, not in the first's count
+        state = rf.parse_forged(
+            "> Forged: 52 hashes, run 3, dropped 17\n  Direct messages: on, dropped 4"
+        )
+        assert state is not None
+        assert (state.dropped, state.dm_enabled, state.dm_dropped) == (17, True, 4)
+        off = rf.parse_forged(
+            "Forged: 52 hashes, run 3, dropped 17\n  Direct messages: off, dropped 0"
+        )
+        assert off is not None and (off.dm_enabled, off.dm_dropped) == (False, 0)
+
+    def test_forged_stats_before_the_dm_option(self):
+        state = rf.parse_forged("Forged: 52 hashes, run 3, dropped 17")
+        assert state is not None and (state.dm_enabled, state.dm_dropped) == (None, None)
 
     def test_forged_empty(self):
         state = rf.parse_forged("> Filter: forged list empty, inactive")

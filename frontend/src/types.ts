@@ -858,6 +858,8 @@ export interface FilterGeoState {
   lon: number | null;
   radius_km: number | null;
   list_size: number | null;
+  /** A build without the full list: list_size counts prefixes */
+  prefix_list?: boolean;
   channels: string | null;
   active: boolean | null;
   checked: number | null;
@@ -926,7 +928,12 @@ export interface FilterForgedState {
   active: boolean;
   hashes: number;
   run: number | null;
+  /** Channel messages */
   dropped: number | null;
+  /** `filter forged dm` (DMC 30 Dec 2026); absent/null on older firmware */
+  dm_enabled?: boolean | null;
+  /** Direct messages, not part of `dropped` */
+  dm_dropped?: number | null;
 }
 
 /** Airtime gate (`filter stats air gate`, DMC 26 Dec 2026). */

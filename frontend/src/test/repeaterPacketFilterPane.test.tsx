@@ -137,6 +137,14 @@ describe('PacketFilterPane', () => {
       expect(row('Geofence')).toHaveTextContent('jump check off');
     });
 
+    it('names the prefix list on builds without the full list', () => {
+      renderPane({
+        ...shed,
+        geo: { ...shed.geo!, prefix_list: true, list_size: 40, radius_km: null },
+      });
+      expect(row('Geofence')).toHaveTextContent('prefix list 40');
+    });
+
     it('shows nothing on firmware without the rule', () => {
       renderPane({ ...shed, geo_jump: null });
       expect(row('Geofence')).not.toHaveTextContent(/jump/);
@@ -150,11 +158,35 @@ describe('PacketFilterPane', () => {
       air_gate: { enabled: false, limit: '10%', dropped: 0, over_limit: ['A1B2'], over_count: 1 },
     };
 
+    it('adds the dropped direct messages to the total and says how many', () => {
+      renderPane({
+        ...withRules,
+        forged: { active: true, hashes: 52, run: 3, dropped: 17, dm_enabled: true, dm_dropped: 4 },
+      });
+      const forgedRow = row('Made-up hops');
+      expect(within(forgedRow).getByText('21')).toBeInTheDocument();
+      expect(forgedRow).toHaveTextContent(
+        'of which 4 DM · 52 hashes · first 3 hops listed · DMs on'
+      );
+    });
+
+    it('says when the option is off', () => {
+      renderPane({
+        ...withRules,
+        forged: { active: true, hashes: 52, run: 3, dropped: 17, dm_enabled: false, dm_dropped: 0 },
+      });
+      const forgedRow = row('Made-up hops');
+      expect(within(forgedRow).getByText('17')).toBeInTheDocument();
+      expect(forgedRow).toHaveTextContent('52 hashes · first 3 hops listed · DMs off');
+      expect(forgedRow).not.toHaveTextContent('of which');
+    });
+
     it('shows both rows, with the neighbour over the limit by name', () => {
       renderPane(withRules);
       const forgedRow = row('Made-up hops');
       expect(within(forgedRow).getByText('17')).toBeInTheDocument();
       expect(within(forgedRow).getByText(/52 hashes · first 3 hops listed/)).toBeInTheDocument();
+      expect(forgedRow).not.toHaveTextContent(/DM/);
       const gateRow = row('Airtime gate');
       expect(within(gateRow).getByText('Off')).toBeInTheDocument();
       expect(within(gateRow).getByText('limit 10%')).toBeInTheDocument();

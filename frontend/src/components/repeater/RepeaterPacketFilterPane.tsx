@@ -488,10 +488,25 @@ export function PacketFilterPane({
               {forged && (
                 <RuleRow
                   label="Made-up hops"
-                  value={forged.active ? count(forged.dropped) : '–'}
+                  value={
+                    forged.active
+                      ? count(
+                          forged.dropped == null ? null : forged.dropped + (forged.dm_dropped ?? 0)
+                        )
+                      : '–'
+                  }
                   detail={
                     forged.active
-                      ? `${forged.hashes} hashes · first ${forged.run ?? '?'} hops listed`
+                      ? [
+                          forged.dm_dropped ? `of which ${forged.dm_dropped} DM` : null,
+                          `${forged.hashes} hashes`,
+                          `first ${forged.run ?? '?'} hops listed`,
+                          forged.dm_enabled == null
+                            ? null
+                            : `DMs ${forged.dm_enabled ? 'on' : 'off'}`,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
                       : 'list empty, inactive'
                   }
                 />
@@ -558,7 +573,10 @@ export function PacketFilterPane({
                         </span>
                       )}
                       {geo.list_size != null && (
-                        <span>· list {geo.list_size.toLocaleString()}</span>
+                        <span>
+                          · {geo.prefix_list ? 'prefix list' : 'list'}{' '}
+                          {geo.list_size.toLocaleString()}
+                        </span>
                       )}
                       {geo.channels && (
                         <span>· {geo.channels === '*' ? 'all channels' : geo.channels}</span>

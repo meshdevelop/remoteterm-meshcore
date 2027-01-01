@@ -881,6 +881,10 @@ class FilterGeoState(BaseModel):
     lon: float | None = None
     radius_km: float | None = None
     list_size: int | None = Field(default=None, description="Repeater locations in the list")
+    prefix_list: bool = Field(
+        default=False,
+        description="A build without the full list (nRF52, ESP32 without Wi-Fi): list_size counts prefixes",
+    )
     channels: str | None = Field(default=None, description="Geofenced channels as sent, `*` = all")
     active: bool | None = Field(default=None, description="Stats: circle and list present")
     checked: int | None = None
@@ -954,7 +958,15 @@ class FilterForgedState(BaseModel):
     active: bool = Field(description="False while the hash list is empty")
     hashes: int = Field(default=0, description="Entries on the list (up to 128)")
     run: int | None = Field(default=None, description="Hops from the start that must all be listed")
-    dropped: int | None = None
+    dropped: int | None = Field(default=None, description="Channel messages dropped")
+    dm_enabled: bool | None = Field(
+        default=None,
+        description="`filter forged dm`: also drop direct messages (DMC, 30 Dec 2026); None on older firmware",
+    )
+    dm_dropped: int | None = Field(
+        default=None,
+        description="Direct messages dropped, not part of `dropped`; None on older firmware",
+    )
 
 
 class FilterAirGateState(BaseModel):
