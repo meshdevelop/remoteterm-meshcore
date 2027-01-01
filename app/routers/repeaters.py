@@ -335,6 +335,28 @@ async def repeater_lpp_telemetry(public_key: str) -> RepeaterLppTelemetryRespons
         value = entry.get("value", 0)
         sensors.append(LppSensor(channel=channel, type_name=type_name, value=value))
 
+    # Fork: pass the readings on to the fanout (Home Assistant) as an LPP-only message, so
+    # the status entities keep their values. Not stored in the telemetry history: its
+    # graphs show status reads. Multi-value sensors (GPS) are left out, as when collecting.
+    scalar = [
+        {"channel": s.channel, "type_name": s.type_name, "value": s.value}
+        for s in sensors
+        if not isinstance(s.value, dict)
+    ]
+    if scalar:
+        from app.fanout.manager import fanout_manager
+
+        asyncio.create_task(
+            fanout_manager.broadcast_telemetry(
+                {
+                    "public_key": contact.public_key,
+                    "name": contact.name or contact.public_key[:12],
+                    "timestamp": int(time.time()),
+                    "lpp_sensors": scalar,
+                }
+            )
+        )
+
     return RepeaterLppTelemetryResponse(sensors=sensors)
 
 

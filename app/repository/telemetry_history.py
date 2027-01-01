@@ -71,6 +71,21 @@ class _TelemetryHistory:
             return None
         return {"timestamp": row["timestamp"], "data": json.loads(row["data"])}
 
+    @classmethod
+    async def get_latest_with_lpp(cls, public_key: str) -> dict | None:
+        """The most recent row whose snapshot has LPP sensors, or None."""
+        async with db.readonly() as conn:
+            async with conn.execute(
+                f"SELECT timestamp, data FROM {cls._table}"
+                " WHERE public_key = ? AND json_array_length(data, '$.lpp_sensors') > 0"
+                " ORDER BY timestamp DESC LIMIT 1",
+                (public_key,),
+            ) as cursor:
+                row = await cursor.fetchone()
+        if row is None:
+            return None
+        return {"timestamp": row["timestamp"], "data": json.loads(row["data"])}
+
 
 class RepeaterTelemetryRepository(_TelemetryHistory):
     _table = "repeater_telemetry_history"

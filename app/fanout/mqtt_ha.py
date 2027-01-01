@@ -125,6 +125,16 @@ _LPP_HA_META: dict[str, dict[str, Any]] = {
 }
 
 
+def _value_template(field: str) -> str:
+    """A value template that leaves the entity alone when *field* is missing.
+
+    A repeater's state topic also gets messages with only part of the keys (a status read
+    over the LAN has no LPP sensors, an LPP fetch has no status). For a numeric sensor HA
+    ignores an empty rendering, so the entity keeps its value, without a template warning.
+    """
+    return "{% if '" + field + "' in value_json %}{{ value_json." + field + " }}{% endif %}"
+
+
 def _lpp_sensor_key(type_name: str, channel: int) -> str:
     """Build the flat telemetry-payload key for an LPP sensor."""
     return f"lpp_{type_name}_ch{channel}"
@@ -221,8 +231,14 @@ def _assign_lpp_keys(lpp_sensors: list[dict]) -> list[tuple[dict, str, int]]:
 
 
 def _repeater_telemetry_payload(data: dict[str, Any]) -> dict[str, Any]:
-    """Build the flat HA state payload for a repeater telemetry snapshot."""
-    payload: dict[str, Any] = {s["field"]: data.get(s["field"]) for s in _REPEATER_SENSORS}
+    """Build the flat HA state payload for a repeater telemetry snapshot.
+
+    Only the status fields the snapshot has: an LPP-only message (the LPP fetch) carries
+    none, so the status entities keep their values.
+    """
+    payload: dict[str, Any] = {
+        s["field"]: data[s["field"]] for s in _REPEATER_SENSORS if s["field"] in data
+    }
     return payload | _contact_telemetry_payload(data)
 
 
@@ -266,7 +282,7 @@ def _lpp_discovery_configs(
             "unique_id": f"meshcore_{nid}_{object_id}",
             "device": device,
             "state_topic": state_topic,
-            "value_template": "{{ value_json." + field + " }}",
+            "value_template": _value_template(field),
             "state_class": "measurement",
             "expire_after": 36000,
         }
@@ -547,7 +563,7 @@ def _repeater_discovery_configs(
             "unique_id": f"meshcore_{nid}_{sensor['object_id']}",
             "device": device,
             "state_topic": state_topic,
-            "value_template": "{{ value_json." + sensor["field"] + " }}",  # type: ignore[operator]
+            "value_template": _value_template(sensor["field"]),  # type: ignore[arg-type]
         }
         if sensor["device_class"]:
             cfg["device_class"] = sensor["device_class"]
@@ -838,8 +854,15 @@ class MqttHaModule(FanoutModule):
             )
             latest = await self._resolve_latest_telemetry(pub_key)
             latest_data = latest.get("data", {}) if latest else {}
-            # Dynamic LPP sensor entities from last known telemetry snapshot
+            # Dynamic LPP sensor entities from last known telemetry snapshot. A status read
+            # over the LAN has no LPP sensors: then take them from the newest snapshot that
+            # has them, so the entities aren't removed as stale on this discovery.
             lpp_sensors = latest_data.get("lpp_sensors", [])
+            if not lpp_sensors and latest_data:
+                with_lpp = await self._resolve_latest_lpp_telemetry(pub_key)
+                lpp_sensors = (with_lpp or {}).get("data", {}).get("lpp_sensors", [])
+                if lpp_sensors:
+                    latest_data = {**latest_data, "lpp_sensors": lpp_sensors}
             if lpp_sensors:
                 nid = _node_id(pub_key)
                 device = _device_payload(pub_key, rname, "Repeater", via_device_key=self._radio_key)
@@ -1000,6 +1023,17 @@ class MqttHaModule(FanoutModule):
             from app.repository.telemetry_history import RepeaterTelemetryRepository
 
             return await RepeaterTelemetryRepository.get_latest(pub_key)
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
+    async def _resolve_latest_lpp_telemetry(pub_key: str) -> dict | None:
+        """Return the most recent telemetry row of a repeater that has LPP sensors."""
+        try:
+            from app.repository.telemetry_history import RepeaterTelemetryRepository
+
+            return await RepeaterTelemetryRepository.get_latest_with_lpp(pub_key)
         except Exception:
             pass
         return None
