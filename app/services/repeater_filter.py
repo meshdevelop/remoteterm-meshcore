@@ -101,6 +101,7 @@ FORBIDDEN_PREFIXES: tuple[str, ...] = (
     "filter forged remove",
     "filter forged clear",
     "filter forged run",
+    "filter forged dm ",  # with a value; the bare command reads
     "filter air gate on",
     "filter air gate off",
     "filter air limit",
@@ -243,6 +244,8 @@ def parse_geo(status_reply: str | None, stats_reply: str | None) -> FilterGeoSta
     if status and (m := re.match(r"^Geo: (on|off)\b", status)):
         matched = True
         geo.enabled = m.group(1) == "on"
+        # A build with the prefix list only: `Geo: on prefix list, list 40, …`.
+        geo.prefix_list = bool(re.match(r"^Geo: (?:on|off) prefix list\b", status))
         if c := re.search(r"(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) (\d+(?:\.\d+)?)km", status):
             geo.lat, geo.lon, geo.radius_km = float(c[1]), float(c[2]), float(c[3])
         if lst := re.search(r"\blist (\d+)", status):
@@ -363,14 +366,22 @@ def parse_loop(reply: str | None) -> FilterLoopState | None:
 
 
 def parse_forged(reply: str | None) -> FilterForgedState | None:
-    """`Forged: 52 hashes, run 3, dropped 17`; `Filter: forged list empty, inactive`."""
+    """`Forged: 52 hashes, run 3, dropped 17`; `Filter: forged list empty, inactive`.
+
+    Since DMC's `filter forged dm` (30 Dec 2026) a second line follows a non-empty
+    list: `Direct messages: on, dropped 4`. Those drops are not in the first line's.
+    """
     text = _clean(reply)
     if text is None:
         return None
     if re.match(r"^Filter: forged list empty", text):
         return FilterForgedState(active=False, hashes=0)
     if m := re.match(r"^Forged: (\d+) hash(?:es)?, run (\d+), dropped (\d+)", text):
-        return FilterForgedState(active=True, hashes=int(m[1]), run=int(m[2]), dropped=int(m[3]))
+        state = FilterForgedState(active=True, hashes=int(m[1]), run=int(m[2]), dropped=int(m[3]))
+        if dm := re.search(r"^\s*Direct messages: (on|off), dropped (\d+)", text, re.MULTILINE):
+            state.dm_enabled = dm[1] == "on"
+            state.dm_dropped = int(dm[2])
+        return state
     return None
 
 

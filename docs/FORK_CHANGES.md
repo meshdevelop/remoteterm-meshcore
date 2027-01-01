@@ -343,8 +343,13 @@ the fork's firmware and the loop check (with its drops per packet type) wherever
   dropped`, or `Loop check on: dropped 61` with a `Types: 05:40, 04:15, 02:6` line) and the fork's older one
   (`Loop stats: on, dropped 12, top 05:9 04:3`). The loop row shows on stock DMC too, independent of the geofence.
   Not `filter loop`: DMC's reply to it has no count.
+- **Prefix-list builds.** On builds without the full location list (the SenseCAP, and the plain Heltec V4 repeater
+  without Wi-Fi) `filter geo` says `Geo: on prefix list, list 40, …`; the Geofence row then says "prefix list 40"
+  instead of "list 40". Their `filter geo jump` answers "not supported on this build", so the jump part stays away.
 - **Made-up hops and airtime gate** (DMC, 25 and 26 Dec 2026). Two rows from `filter stats forged`
-  (`Forged: 52 hashes, run 3, dropped 17`, or `Filter: forged list empty, inactive`) and `filter stats air gate`
+  (`Forged: 52 hashes, run 3, dropped 17`, or `Filter: forged list empty, inactive`; since DMC's `filter forged dm`
+  of 30 Dec 2026 a second line `Direct messages: on, dropped 4`, whose drops the row adds to the total and names as
+  "of which 4 DM", with "DMs on/off" in the detail) and `filter stats air gate`
   (`Air gate: on, limit 10%, dropped 17, over limit 2: A1B2, C3D4`), shown only when the firmware has them; the
   neighbours over the limit are named where a known repeater's key starts with the 2-byte hash (a `?` when several
   do). The details add **Airtime per neighbour** from `filter air` (the past hour, busiest first) and the **Made-up
